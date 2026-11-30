@@ -389,6 +389,29 @@ describe("scripts/install-cron.sh", () => {
     }
   });
 
+  describe("near markers (a marker only recognised after trimming trailing spaces, tabs or a CR) are refused, nothing written", () => {
+    const nearCases = [
+      ["markers ending in CR", `${BEGIN}\r\n0 * * * * old\r\n${END}\r\n`, "line 1, line 3", ""],
+      ["BEGIN with a trailing space", `${BEGIN} \n0 * * * * old\n${END}\n`, "line 1", "line 3"],
+      ["END with a trailing tab", `${BEGIN}\n0 * * * * old\n${END}\t\n`, "line 3", "line 1"],
+    ] as const;
+    for (const [label, content, named, unnamed] of nearCases) {
+      it(label, () => {
+        const c = newCron();
+        c.set(content);
+        for (const args of [[], ["--remove"]]) {
+          const r = c.run({ FORGE_BACKUP_DIR: BACKUP_DIR }, args);
+          expect(r.status, `${label} ${args}`).toBe(1);
+          expect(r.stderr, `${label} ${args}`).toContain(named);
+          expect(r.stderr, `${label} ${args}`).toContain("crontab -e");
+          if (unnamed) expect(r.stderr, `${label} ${args}`).not.toContain(unnamed);
+          expect(c.content(), `${label} ${args}`).toBe(content);
+        }
+        expect(c.calls()).toEqual(["-l", "-l"]); // both runs only read the crontab
+      });
+    }
+  });
+
   it("--dry-run and --remove together, and unknown arguments, are refused", () => {
     const c = newCron();
     expect(c.run({ FORGE_BACKUP_DIR: BACKUP_DIR }, ["--dry-run", "--remove"]).status).toBe(1);

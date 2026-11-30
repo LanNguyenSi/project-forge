@@ -115,7 +115,10 @@ log "backup directory: $backup_dir"
 # let a restore pick the older one, so refuse and name both. Only the
 # installed project-forge cron block counts (the lines between the BEGIN and
 # END markers below, which must equal the ones in scripts/install-cron.sh):
-# commented-out lines and lines outside the block, such as another
+# a marker line counts as one after removing its trailing spaces, tabs and
+# carriage return (a crontab saved with CRLF line ends is still one block),
+# nothing else: leading whitespace or any other trailing text is no marker.
+# Commented-out lines and lines outside the block, such as another
 # application's, never decide. No crontab program, no crontab ("no
 # crontab"), no block, or a block on the same directory keeps the $HOME
 # default; a block without its END marker or any other failure to read the
@@ -133,8 +136,9 @@ if [ -z "${FORGE_BACKUP_DIR:-}" ]; then
     # whitespace or one of ; & |.
     cron_found=$(printf '%s\n' "$cron_list" | awk -v begin="$cron_begin" -v end="$cron_end" -v q="'" '
       BEGIN { re = "FORGE_BACKUP_DIR=(" q "[^" q "]*" q "|[^ \t;&|]+)" }
-      $0 == begin { inblock = 1; next }
-      $0 == end { inblock = 0; next }
+      { line = $0; sub(/[ \t\r]*$/, "", line) }
+      line == begin { inblock = 1; next }
+      line == end { inblock = 0; next }
       !inblock || found { next }
       /^[ \t]*#/ { next }
       index($0, "scripts/backup.sh") == 0 || index($0, "--check-fresh") > 0 { next }

@@ -815,7 +815,11 @@ and refuses when the installed project-forge cron block names another one
 (the directory `install-cron` installed is visible in the nightly
 `scripts/backup.sh` line it wrote; only that uncommented line between the
 block's `# BEGIN project-forge` and `# END project-forge` markers is read, so
-commented-out lines and other applications' lines never decide), so a manual
+commented-out lines and other applications' lines never decide; a marker line
+is recognised after removing trailing spaces, tabs or a carriage return, so a
+crontab saved with CRLF line ends is still read as one block, and
+`install-cron` refuses such a near-marker line by number instead of appending
+a second block), so a manual
 copy cannot land somewhere else than the nightly backups and the freshness
 check look for it; with no project-forge block installed the `$HOME` default
 stands, and an unreadable crontab or a block without its END marker is

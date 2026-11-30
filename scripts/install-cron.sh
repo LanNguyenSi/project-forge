@@ -13,7 +13,11 @@
 # replaces that block in place; every other line of the crontab is passed
 # through untouched. A re-run that changes nothing does not call `crontab`.
 # A block with a missing, doubled or reversed marker is refused (nothing is
-# guessed about what to delete).
+# guessed about what to delete). A marker line that is a marker only after
+# removing trailing spaces, tabs or a carriage return (a crontab saved with
+# CRLF line ends, or a marker edited by hand) is refused with its line
+# number: counting would miss that block and append a second one next to the
+# old block's active lines.
 #
 # Environment:
 #   FORGE_BACKUP_DIR   REQUIRED, an absolute path. Cron runs with the crontab
@@ -144,6 +148,13 @@ else
   esac
 fi
 
+near_markers=$(awk -v begin="$BEGIN" -v end="$END" '
+  { t = $0; sub(/[ \t\r]*$/, "", t) }
+  (t == begin || t == end) && $0 != begin && $0 != end { if (n++) printf ", "; printf "line %d", NR }
+' "$work/current")
+if [ -n "$near_markers" ]; then
+  die "the crontab has a project-forge marker line that is only a marker after removing its trailing spaces, tabs or carriage return ($near_markers). Fix it by hand with crontab -e. Nothing was changed."
+fi
 begins=$(grep -c -x -F "$BEGIN" "$work/current" || true)
 ends=$(grep -c -x -F "$END" "$work/current" || true)
 if [ "$begins" != "$ends" ] || [ "$begins" -gt 1 ]; then

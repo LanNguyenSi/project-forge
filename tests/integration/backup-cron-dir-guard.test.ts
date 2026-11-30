@@ -357,4 +357,71 @@ describe("scripts/backup.sh: manual and scheduled backups share one directory", 
     expect(src).toContain(`cron_begin='${marker("install-cron.sh", "BEGIN")}'`);
     expect(src).toContain(`cron_end='${marker("install-cron.sh", "END")}'`);
   });
+
+  // A hand-edited crontab can carry CR line ends or trailing whitespace on
+  // the marker lines. A marker counts after removing trailing spaces, tabs
+  // and CRs (nothing else), so such a block is still the block it is.
+  const crlf = (s: string) => s.replace(/\n/g, "\r\n");
+
+  it("crontab with CRLF line ends, block on another directory: refuses and names both directories, no CR in them", () => {
+    const g = newGuard();
+    g.setCrontab(crlf(pruneBlock("/var/backups/project-forge")));
+    const r = g.run();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("FORGE_BACKUP_DIR='/var/backups/project-forge' make backup");
+    expect(r.stderr).toContain(g.backupDir);
+    expect(r.stderr).not.toContain("/var/backups/project-forge\r");
+    expect(r.stderr).not.toContain(`${g.backupDir}\r`);
+    expect(g.dockerCalls()).toEqual([]);
+    expect(existsSync(g.backupDir)).toBe(false);
+  });
+
+  it("BEGIN with a trailing space and END with a trailing tab, block on another directory: refuses", () => {
+    const g = newGuard();
+    g.setCrontab(`${BEGIN} \n${backupLine("/var/backups/project-forge")}\n${END}\t\n`);
+    const r = g.run();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("FORGE_BACKUP_DIR='/var/backups/project-forge' make backup");
+    expect(r.stderr).toContain(g.backupDir);
+    expect(g.dockerCalls()).toEqual([]);
+  });
+
+  it("CRLF block on the default directory: the block is read, the run proceeds to docker", () => {
+    const g = newGuard();
+    g.setCrontab(crlf(block(backupLine(g.backupDir), checkLine(g.backupDir))));
+    const r = g.run();
+    expect(r.stderr).toContain("cannot read DATABASE_URL");
+    expect(r.stderr).not.toContain("drift apart");
+    expect(r.stderr).not.toContain("without its END marker");
+    expect(g.dockerCalls().length).toBeGreaterThan(0);
+  });
+
+  it("CRLF BEGIN without an END marker: the unterminated block is refused", () => {
+    const g = newGuard();
+    g.setCrontab(crlf(`${BEGIN}\n${backupLine(g.backupDir)}\n`));
+    const r = g.run();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("without its END marker");
+    expect(r.stderr).toContain("Nothing was written.");
+    expect(g.dockerCalls()).toEqual([]);
+  });
+
+  it("an END marker with other trailing text does not end the block: refused as unterminated", () => {
+    const g = newGuard();
+    g.setCrontab(`${BEGIN}\n${backupLine(g.backupDir)}\n${END} old\n`);
+    const r = g.run();
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("without its END marker");
+    expect(r.stderr).not.toContain("drift apart");
+    expect(g.dockerCalls()).toEqual([]);
+  });
+
+  it("a BEGIN marker with a leading space is no marker: the lines do not decide and the default stands", () => {
+    const g = newGuard();
+    g.setCrontab(` ${BEGIN}\n${backupLine("/var/backups/other")}\n${END}\n`);
+    const r = g.run();
+    expect(r.stderr).toContain("cannot read DATABASE_URL");
+    expect(r.stderr).not.toContain("/var/backups/other");
+    expect(g.dockerCalls().length).toBeGreaterThan(0);
+  });
 });
