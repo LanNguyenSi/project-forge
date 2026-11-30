@@ -366,6 +366,13 @@ describe("reserveUsage: leaked reservations are deleted", () => {
     expect(await db.usageLog.count({ where: { userId } })).toBe(2);
   });
 
+  it("keeps a soft-deleted finished row (repoUrl and deletedAt set) older than the age", async () => {
+    const { userId, tokenId } = await seed();
+    await addRows(userId, tokenId, 1, { createdAt: LEAKED, deletedAt: new Date() });
+    expect((await reserveUsage(userId, tokenId, db)).allowed).toBe(true);
+    expect(await db.usageLog.count({ where: { userId } })).toBe(2);
+  });
+
   it("deletes leaked rows even when the quota refuses the request, and the count is unchanged", async () => {
     const { userId, tokenId } = await seed();
     await addRows(userId, tokenId, RATE_LIMIT_PER_DAY);
