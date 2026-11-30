@@ -230,8 +230,12 @@ list). `confirmUsage` sets the `repoUrl` after a successful push;
 `releaseUsage` deletes the reservation when the request fails, so a failed
 attempt does not count. A reservation also stops counting after
 `RESERVATION_TTL_MS` (15 minutes), so a request killed without releasing it
-(process crash) cannot burn quota for the whole window. The atomicity relies
-on SQLite serializing writers. It is consumed only by the publish path
+(process crash) cannot burn quota for the whole window; a reservation row still
+without a `repoUrl` after `LEAKED_RESERVATION_MAX_AGE_MS` (24 hours, the quota
+window, so it already takes part in no count) belongs to a request that died
+long ago and is deleted, for every user, by the next `reserveUsage` before its
+quota check. The atomicity relies on
+SQLite serializing writers. It is consumed only by the publish path
 (`app/api/v1/publish`) and the one-shot `POST /api/v1/projects`; `generate`,
 `preview`, and the list/delete endpoints are unmetered.
 

@@ -312,3 +312,116 @@ describe("releaseUsage / confirmUsage", () => {
     spy.mockRestore();
   });
 });
+
+/**
+ * A request killed between reserveUsage() and confirmUsage()/releaseUsage()
+ * leaves its reservation row behind. reserveUsage() deletes the rows no
+ * request can still own (LEAKED_RESERVATION_MAX_AGE_MS, of every user) before
+ * it runs the quota statement, so they do not accumulate; a row a running
+ * request still owns and every row that took part in a quota decision stay.
+ */
+describe("reserveUsage: leaked reservations are deleted", () => {
+  const LEAKED = new Date(Date.now() - 25 * HOUR);
+
+  it("deletes the caller's own leaked reservation (repoUrl NULL, past the age)", async () => {
+    const { userId, tokenId } = await seed();
+    await addRows(userId, tokenId, 1, { repoUrl: null, createdAt: LEAKED });
+    const r = await reserveUsage(userId, tokenId, db);
+    expect(r.allowed).toBe(true);
+    // No leaked row anywhere in the table: the caller's own row is gone.
+    expect(
+      await db.usageLog.count({
+        where: { repoUrl: null, createdAt: { lt: new Date(Date.now() - 24 * HOUR) } },
+      })
+    ).toBe(0);
+    const rows = await db.usageLog.findMany({ where: { userId } });
+    expect(rows).toHaveLength(1);
+    if (!r.allowed) throw new Error("expected a reservation");
+    expect(rows[0].id).toBe(r.reservationId);
+  });
+
+  it("deletes another user's leaked reservation too", async () => {
+    const a = await seed();
+    const b = await seed();
+    await addRows(b.userId, b.tokenId, 2, { repoUrl: null, createdAt: LEAKED });
+    expect((await reserveUsage(a.userId, a.tokenId, db)).allowed).toBe(true);
+    expect(await db.usageLog.count({ where: { userId: b.userId } })).toBe(0);
+  });
+
+  it("keeps a NULL row inside the age (23 hours and 16 minutes old)", async () => {
+    const { userId, tokenId } = await seed();
+    await addRows(userId, tokenId, 1, { repoUrl: null, createdAt: new Date(Date.now() - 23 * HOUR) });
+    await addRows(userId, tokenId, 1, {
+      repoUrl: null,
+      createdAt: new Date(Date.now() - RESERVATION_TTL_MS - 60_000),
+    });
+    expect((await reserveUsage(userId, tokenId, db)).allowed).toBe(true);
+    expect(await db.usageLog.count({ where: { userId } })).toBe(3);
+  });
+
+  it("keeps a finished row (repoUrl set) even when it is older than the age", async () => {
+    const { userId, tokenId } = await seed();
+    await addRows(userId, tokenId, 1, { createdAt: LEAKED });
+    expect((await reserveUsage(userId, tokenId, db)).allowed).toBe(true);
+    expect(await db.usageLog.count({ where: { userId } })).toBe(2);
+  });
+
+  it("keeps a soft-deleted finished row (repoUrl and deletedAt set) older than the age", async () => {
+    const { userId, tokenId } = await seed();
+    await addRows(userId, tokenId, 1, { createdAt: LEAKED, deletedAt: new Date() });
+    expect((await reserveUsage(userId, tokenId, db)).allowed).toBe(true);
+    expect(await db.usageLog.count({ where: { userId } })).toBe(2);
+  });
+
+  it("deletes leaked rows even when the quota refuses the request, and the count is unchanged", async () => {
+    const { userId, tokenId } = await seed();
+    await addRows(userId, tokenId, RATE_LIMIT_PER_DAY);
+    await addRows(userId, tokenId, 3, { repoUrl: null, createdAt: LEAKED });
+    expect(await reserveUsage(userId, tokenId, db)).toEqual({
+      allowed: false,
+      used: RATE_LIMIT_PER_DAY,
+    });
+    expect(await db.usageLog.count({ where: { userId } })).toBe(RATE_LIMIT_PER_DAY);
+  });
+
+  it("never deletes the reservation of a request that is still in flight", async () => {
+    const a = await seed();
+    const b = await seed();
+    const held = await reserveUsage(a.userId, a.tokenId, db);
+    if (!held.allowed) throw new Error("expected a reservation");
+    await addRows(b.userId, b.tokenId, 1, { repoUrl: null, createdAt: LEAKED });
+
+    expect((await reserveUsage(b.userId, b.tokenId, clients[1])).allowed).toBe(true);
+
+    const before = await db.usageLog.findUnique({ where: { id: held.reservationId } });
+    expect(before).not.toBeNull();
+    expect(before?.repoUrl).toBeNull();
+    await confirmUsage(held.reservationId, "https://github.com/o/in-flight", db);
+    const after = await db.usageLog.findUnique({ where: { id: held.reservationId } });
+    expect(after?.repoUrl).toBe("https://github.com/o/in-flight");
+  });
+
+  it("a failed cleanup is logged once and does not stop the reservation", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { userId, tokenId } = await seed();
+    await addRows(userId, tokenId, 1, { repoUrl: null, createdAt: LEAKED });
+    const deleteMany = vi.fn().mockRejectedValue(new Error("deleteMany down"));
+    const failing = {
+      $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) =>
+        db.$executeRaw(query, ...values),
+      usageLog: { deleteMany },
+    } as unknown as Parameters<typeof reserveUsage>[2];
+
+    const r = await reserveUsage(userId, tokenId, failing);
+
+    expect(deleteMany).toHaveBeenCalledTimes(1);
+    expect(r.allowed).toBe(true);
+    if (!r.allowed) throw new Error("expected a reservation");
+    // Exactly one new row (the reservation); the leaked row is still there
+    // because the cleanup that would have deleted it failed.
+    expect(await db.usageLog.count({ where: { userId } })).toBe(2);
+    expect(await db.usageLog.findUnique({ where: { id: r.reservationId } })).not.toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+  });
+});
