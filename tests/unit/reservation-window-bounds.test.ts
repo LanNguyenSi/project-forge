@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   RESERVATION_TTL_MS,
+  LEAKED_RESERVATION_MAX_AGE_MS,
   GENERATION_TIMEOUT_MS,
   GITHUB_REPO_CREATE_TIMEOUT_MS,
   GIT_COMMAND_TIMEOUT_MS,
@@ -77,5 +78,18 @@ describe("reservation window bounds", () => {
   it("keeps the slowest route's worst case inside the reservation TTL with at least 2 minutes of margin", () => {
     expect(worstCaseMs).toBeLessThan(RESERVATION_TTL_MS);
     expect(RESERVATION_TTL_MS - worstCaseMs).toBeGreaterThanOrEqual(2 * 60_000);
+  });
+
+  it("keeps the leaked-reservation cleanup age outside every quota decision and above any running request", () => {
+    // DAY_MS of lib/db.ts, the quota window of the count in reserveUsage()
+    // (not exported there): a row older than that is already outside every
+    // count, so reserveUsage() may delete leaked reservations (repoUrl NULL)
+    // of that age without changing a quota decision. Above RESERVATION_TTL_MS
+    // and above the worst case above, no reservation a request that may still
+    // be running owns can be deleted by that cleanup.
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    expect(LEAKED_RESERVATION_MAX_AGE_MS).toBeGreaterThanOrEqual(DAY_MS);
+    expect(LEAKED_RESERVATION_MAX_AGE_MS).toBeGreaterThan(RESERVATION_TTL_MS);
+    expect(LEAKED_RESERVATION_MAX_AGE_MS).toBeGreaterThan(worstCaseMs);
   });
 });

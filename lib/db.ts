@@ -86,6 +86,19 @@ export const GIT_COMMANDS_AT_DEFAULT_TIMEOUT = 7;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * A reservation (UsageLog row with repoUrl NULL) older than this is a leak: a
+ * request that was killed between reserveUsage() and confirmUsage()/
+ * releaseUsage() left its row behind for good, since nothing else deletes it.
+ * reserveUsage() deletes such rows (of every user) before the quota check.
+ * The age is at least DAY_MS, the quota window, so a row this old is already
+ * outside every count and deleting it can never change a quota decision, and
+ * it is far above RESERVATION_TTL_MS and the 490000 ms worst case above, so a
+ * reservation of a request that may still be running is never touched.
+ * tests/unit/reservation-window-bounds.test.ts pins both relations.
+ */
+export const LEAKED_RESERVATION_MAX_AGE_MS = DAY_MS;
+
 // Narrow client shape so a test can hand in its own PrismaClient (separate
 // connections to one SQLite file) instead of the module singleton.
 type UsageClient = Pick<PrismaClient, "$executeRaw" | "usageLog">;
@@ -120,6 +133,16 @@ export async function reserveUsage(
 ): Promise<UsageReservation> {
   const now = Date.now();
   const id = randomUUID();
+  // Rows a dead request left behind are gone before the quota check, so they
+  // do not pile up in the table forever. The cleanup is best effort: a failed
+  // delete must not fail the reservation (no row data in the log line).
+  try {
+    await client.usageLog.deleteMany({
+      where: { repoUrl: null, createdAt: { lt: new Date(now - LEAKED_RESERVATION_MAX_AGE_MS) } },
+    });
+  } catch (error) {
+    console.error("reserveUsage: leaked reservation cleanup failed, continuing", error);
+  }
   const inserted = await client.$executeRaw`
     INSERT INTO "UsageLog" ("id", "userId", "tokenId", "createdAt")
     SELECT ${id}, ${userId}, ${tokenId}, ${new Date(now)}
