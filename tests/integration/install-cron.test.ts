@@ -412,6 +412,18 @@ describe("scripts/install-cron.sh", () => {
     }
   });
 
+  it("a marker followed by a form feed or vertical tab is no near marker: the marker count decides, nothing written", () => {
+    for (const ws of ["\f", "\v"]) {
+      const c = newCron();
+      const content = `${BEGIN}\n0 * * * * old\n${END}${ws}\n`;
+      c.set(content);
+      const r = c.run({ FORGE_BACKUP_DIR: BACKUP_DIR });
+      expect(r.status, JSON.stringify(ws)).toBe(1);
+      expect(r.stderr, JSON.stringify(ws)).not.toContain("only a marker after removing");
+      expect(c.content(), JSON.stringify(ws)).toBe(content);
+    }
+  });
+
   it("--dry-run and --remove together, and unknown arguments, are refused", () => {
     const c = newCron();
     expect(c.run({ FORGE_BACKUP_DIR: BACKUP_DIR }, ["--dry-run", "--remove"]).status).toBe(1);

@@ -416,6 +416,17 @@ describe("scripts/backup.sh: manual and scheduled backups share one directory", 
     expect(g.dockerCalls()).toEqual([]);
   });
 
+  it("an END marker followed by a form feed or vertical tab is no marker: refused as unterminated", () => {
+    for (const ws of ["\f", "\v"]) {
+      const g = newGuard();
+      g.setCrontab(`${BEGIN}\n${backupLine(g.backupDir)}\n${END}${ws}\n`);
+      const r = g.run();
+      expect(r.status, JSON.stringify(ws)).toBe(1);
+      expect(r.stderr, JSON.stringify(ws)).toContain("without its END marker");
+      expect(g.dockerCalls(), JSON.stringify(ws)).toEqual([]);
+    }
+  });
+
   it("a BEGIN marker with a leading space is no marker: the lines do not decide and the default stands", () => {
     const g = newGuard();
     g.setCrontab(` ${BEGIN}\n${backupLine("/var/backups/other")}\n${END}\n`);
