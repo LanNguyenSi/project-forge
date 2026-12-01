@@ -30,6 +30,9 @@ export class GitHubUnreachableError extends Error {
   }
 }
 
+/** Bound on the `GET /user` verification call (same as the email lookup). */
+export const GITHUB_USER_TIMEOUT_MS = 5_000;
+
 export async function fetchGitHubUser(accessToken: string): Promise<GitHubUser> {
   let response: Response;
   try {
@@ -38,6 +41,7 @@ export async function fetchGitHubUser(accessToken: string): Promise<GitHubUser> 
         Authorization: `Bearer ${accessToken}`,
         Accept: "application/vnd.github+json",
       },
+      signal: AbortSignal.timeout(GITHUB_USER_TIMEOUT_MS),
     });
   } catch (err) {
     throw new GitHubUnreachableError(

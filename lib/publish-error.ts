@@ -22,7 +22,10 @@ import { internalErrorDetails } from "@/lib/server-error";
  *                          403 substring would swallow it.
  *   4. credentials       - GitHub-specific auth rejections (github_401/403,
  *                          HTTP 401/403 and friends; never local failures).
- *   5. network           - transport failures, the least specific.
+ *   5. network           - transport failures.
+ *   6. timeout           - a bounded GitHub call that did not answer in time
+ *                          (fetch's "The operation was aborted due to
+ *                          timeout" / TimeoutError); the least specific.
  *
  * Lives in lib/ rather than a route module because Next.js route files may
  * only export HTTP handlers and a fixed set of config fields.
@@ -92,6 +95,12 @@ const PUBLISH_ERROR_CASES: readonly PublishErrorCase[] = [
       /could not resolve host|connection timed out|connection refused|failed to connect|couldn.?t connect|network is unreachable|remote end hung up/i,
     sentence:
       "The server could not reach GitHub (network failure). Publish again in a few minutes.",
+  },
+  {
+    // A fetch bounded by AbortSignal.timeout rejects with a TimeoutError
+    // whose message is "The operation was aborted due to timeout".
+    pattern: /aborted due to timeout|TimeoutError/i,
+    sentence: "GitHub did not answer in time. Publish again in a few minutes.",
   },
 ];
 

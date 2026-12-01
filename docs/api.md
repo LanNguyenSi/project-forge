@@ -212,6 +212,14 @@ web sign-in), the call continues on that user and returns its token; if
 another GitHub identity holds the email, it answers 409
 `account_exists_link_required`.
 
+Rate limit: calls are limited per client address (the last `X-Forwarded-For`
+entry, the same single trusted proxy hop as the other limits) to 60 per hour,
+counted after the 400 checks and before GitHub is called; the budget is
+separate from the one of `POST /api/auth/register`. A broker behind one
+address, as project-pilot's server is, shares that single budget. The
+verification call to GitHub is bounded at 5 seconds and answers 503
+`upstream_unavailable` when it does not return in time.
+
 Errors use the shape `{ ok: false, error: <code>, message }`:
 
 | Status | Cause |
@@ -221,5 +229,6 @@ Errors use the shape `{ ok: false, error: <code>, message }`:
 | 401 | GitHub token verification failed, or `githubLogin` differs from the verified login |
 | 403 | The login is not in `ALLOWED_GITHUB_LOGINS` (when that variable is set) |
 | 409 | A row that has no linked GitHub id and no password (one created by an older GitHub sign-in on the web UI; web sign-ins now record the id) holds the GitHub email, or a password account without a GitHub id holds the email and any row is already on the placeholder `github-<id>@noreply` (see below), or another GitHub identity holds the verified email, or a row without a GitHub id and without a password already sits on the placeholder while GitHub lists no verified address for the account. A password account holding the email alone no longer causes it |
+| 429 | `rate_limited`: more than 60 calls in an hour from one client address (see Rate limit above); GitHub is not called for the refused request |
 | 503 | `upstream_unavailable`: GitHub could not be reached, or could not list the account's emails (nothing is written) |
 | 500 | Unexpected error during verification |

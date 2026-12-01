@@ -39,6 +39,10 @@ import { fetchGitHubUser, GitHubAuthError, GitHubUnreachableError } from "@/lib/
 import { POST } from "@/app/api/auth/register-from-project-pilot/route";
 import { decryptGithubPat, encryptGithubPat } from "@/lib/github-pat";
 import { NextRequest } from "next/server";
+import {
+  BROKER_REGISTER_MAX_ATTEMPTS,
+  resetBrokerRegisterLimiter,
+} from "@/lib/register-rate-limit";
 
 const fetchMock = vi.mocked(fetchGitHubUser);
 const user = prisma.user as unknown as {
@@ -68,10 +72,12 @@ function uniqueViolation(target: string[]) {
   return Object.assign(new Error("Unique constraint failed"), { code: "P2002", meta: { target } });
 }
 
-function makeReq(body: unknown): NextRequest {
+function makeReq(body: unknown, xff?: string): NextRequest {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (xff !== undefined) headers["x-forwarded-for"] = xff;
   return new NextRequest("http://test/api/auth/register-from-project-pilot", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
   });
 }
@@ -82,6 +88,7 @@ describe("POST /api/auth/register-from-project-pilot", () => {
   });
 
   beforeEach(() => {
+    resetBrokerRegisterLimiter();
     vi.clearAllMocks();
     // mockReset (not only clear): earlier tests queue mockResolvedValueOnce
     // answers and set implementations that must not leak into the next test.
@@ -869,5 +876,57 @@ describe("POST /api/auth/register-from-project-pilot", () => {
     const res = await POST(makeReq({ githubAccessToken: "super-secret-value-xyz" }));
     const body = await res.text();
     expect(body).not.toContain("super-secret-value-xyz");
+  });
+  describe("per-address rate limit", () => {
+    const ADDR = "203.0.113.9";
+    const via = (address: string) => `6.6.6.6, ${address}`;
+
+    it("answers 429 rate_limited after the cap and does not call GitHub for it", async () => {
+      fetchMock.mockRejectedValue(new GitHubAuthError("401"));
+      for (let i = 0; i < BROKER_REGISTER_MAX_ATTEMPTS; i++) {
+        const res = await POST(makeReq({ githubAccessToken: "t" }, via(ADDR)));
+        expect(res.status).toBe(401);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(BROKER_REGISTER_MAX_ATTEMPTS);
+      const res = await POST(makeReq({ githubAccessToken: "t" }, via(ADDR)));
+      expect(res.status).toBe(429);
+      const body = await res.json();
+      expect(body.ok).toBe(false);
+      expect(body.error).toBe("rate_limited");
+      expect(fetchMock).toHaveBeenCalledTimes(BROKER_REGISTER_MAX_ATTEMPTS);
+    });
+
+    it("another address still passes while one is over the cap", async () => {
+      fetchMock.mockRejectedValue(new GitHubAuthError("401"));
+      for (let i = 0; i < BROKER_REGISTER_MAX_ATTEMPTS; i++) {
+        await POST(makeReq({ githubAccessToken: "t" }, via(ADDR)));
+      }
+      expect((await POST(makeReq({ githubAccessToken: "t" }, via(ADDR)))).status).toBe(429);
+      expect((await POST(makeReq({ githubAccessToken: "t" }, via("203.0.113.10")))).status).toBe(401);
+    });
+
+    it("the 400 checks do not consume an attempt", async () => {
+      fetchMock.mockRejectedValue(new GitHubAuthError("401"));
+      const invalidJson = () =>
+        new NextRequest("http://test/api/auth/register-from-project-pilot", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-forwarded-for": via(ADDR) },
+          body: "{not json",
+        });
+      for (let i = 0; i < BROKER_REGISTER_MAX_ATTEMPTS + 5; i++) {
+        expect((await POST(invalidJson())).status).toBe(400);
+        expect((await POST(makeReq({ githubLogin: "lan" }, via(ADDR)))).status).toBe(400);
+        expect((await POST(makeReq({ githubAccessToken: "t", githubLogin: 5 }, via(ADDR)))).status).toBe(400);
+      }
+      expect((await POST(makeReq({ githubAccessToken: "t" }, via(ADDR)))).status).toBe(401);
+    });
+
+    it("requests without a usable address share one fallback budget", async () => {
+      fetchMock.mockRejectedValue(new GitHubAuthError("401"));
+      for (let i = 0; i < BROKER_REGISTER_MAX_ATTEMPTS; i++) {
+        await POST(makeReq({ githubAccessToken: "t" }));
+      }
+      expect((await POST(makeReq({ githubAccessToken: "t" }, "not-an-ip"))).status).toBe(429);
+    });
   });
 });

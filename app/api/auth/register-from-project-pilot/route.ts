@@ -17,6 +17,9 @@
  *                 holds the address it would be keyed on, or a row without a
  *                 githubId and without a password already sits on the
  *                 placeholder while GitHub lists no verified address)
+ *             429 rate_limited (per client address, see lib/register-rate-limit.ts;
+ *                 every call from project-pilot's server shares one address and
+ *                 one budget; GitHub is not called for a refused request)
  *             500 internal
  *             503 upstream_unavailable (GitHub unreachable, or GitHub could
  *                 not list the account's emails; nothing is written)
@@ -74,6 +77,7 @@ import {
 import { resolveGithubEmail } from "@/lib/github-verified-email";
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { DEFAULT_MAX_BODY_BYTES } from "@/lib/limits";
+import { takeBrokerRegisterAttempt, clientAddressFromHeaders } from "@/lib/register-rate-limit";
 
 function isUniqueViolation(error: unknown): boolean {
   return (error as { code?: unknown } | null)?.code === "P2002";
@@ -118,6 +122,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { ok: false, error: "bad_request", message: "githubLogin must be a string if provided" },
       { status: 400 },
+    );
+  }
+
+  // Per-address attempt limit (own budget, separate from /api/auth/register),
+  // taken after the cheap 400 checks and BEFORE the GitHub call, so a caller
+  // over the limit costs one map lookup and no upstream request.
+  const address = clientAddressFromHeaders({
+    "x-forwarded-for": req.headers.get("x-forwarded-for"),
+  });
+  if (!takeBrokerRegisterAttempt(address)) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "rate_limited",
+        message: "Too many registration attempts, try again later",
+      },
+      { status: 429 },
     );
   }
 
