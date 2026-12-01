@@ -58,6 +58,16 @@ describe("instrumentation register()", () => {
     await expect(register()).rejects.toThrow(/NEXTAUTH_URL is not a valid URL/);
   });
 
+  it("refuses to serve with a secret shorter than 32 characters", async () => {
+    stubServerEnv({ NEXTAUTH_SECRET: "c".repeat(31), NEXTAUTH_URL: "https://forge.example.com" });
+    await expect(register()).rejects.toThrow(/NEXTAUTH_SECRET is shorter than 32 characters/);
+  });
+
+  it("boots the production server with a secret of exactly 32 characters", async () => {
+    stubServerEnv({ NEXTAUTH_SECRET: "c".repeat(32), NEXTAUTH_URL: "https://forge.example.com" });
+    await expect(register()).resolves.toBeUndefined();
+  });
+
   it("does not check outside production (dev server, tests)", async () => {
     stubServerEnv({ NODE_ENV: "development" });
     await expect(register()).resolves.toBeUndefined();
@@ -112,6 +122,42 @@ describe("instrumentation register()", () => {
       stubServerEnv({ NODE_ENV: "development" });
       await expect(register()).resolves.toBeUndefined();
       expect(mSweep).not.toHaveBeenCalled();
+    });
+
+    it("is not started when the production server refuses to serve over a short secret", async () => {
+      stubServerEnv({ NEXTAUTH_SECRET: "c".repeat(31), NEXTAUTH_URL: "https://forge.example.com" });
+      await expect(register()).rejects.toThrow(/NEXTAUTH_SECRET is shorter than 32 characters/);
+      expect(mSweep).not.toHaveBeenCalled();
+    });
+
+    it("is not started on the dev server with a secret shorter than 32 characters, which is not refused there", async () => {
+      stubServerEnv({
+        NODE_ENV: "development",
+        NEXTAUTH_SECRET: "c".repeat(31),
+        NEXTAUTH_URL: "https://forge.example.com",
+      });
+      await expect(register()).resolves.toBeUndefined();
+      expect(mSweep).not.toHaveBeenCalled();
+    });
+
+    it("is not started on the dev server with a short secret padded with spaces (the trimmed length counts)", async () => {
+      stubServerEnv({
+        NODE_ENV: "development",
+        NEXTAUTH_SECRET: `${"c".repeat(20)}${" ".repeat(20)}`,
+        NEXTAUTH_URL: "https://forge.example.com",
+      });
+      await expect(register()).resolves.toBeUndefined();
+      expect(mSweep).not.toHaveBeenCalled();
+    });
+
+    it("is started on the dev server with a secret of exactly 32 characters", async () => {
+      stubServerEnv({
+        NODE_ENV: "development",
+        NEXTAUTH_SECRET: "c".repeat(32),
+        NEXTAUTH_URL: "https://forge.example.com",
+      });
+      await register();
+      expect(mSweep).toHaveBeenCalledTimes(1);
     });
 
     it("is not started on the dev server with a short or placeholder key", async () => {

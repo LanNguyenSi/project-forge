@@ -191,11 +191,15 @@ re-cloning the checkout under another directory name had the same effect.
 - `NEXTAUTH_SECRET` may be set in `.env` or, for plain `docker compose` runs,
   in the override. On deploys through agent-relay (override not loaded) it must
   be in `.env`. The `app` container checks it when the production server
-  starts: with a missing or empty value, or a placeholder copied from
-  `.env.example` or the override example, the process keeps running but every
+  starts: with a missing or empty value, a placeholder copied from
+  `.env.example` or the override example, or a value shorter than 32 characters
+  (the length is measured after trimming surrounding whitespace; the
+  placeholder is reported first), the process keeps running but every
   request returns 500 and the error is logged
   (`Refusing to serve: NEXTAUTH_SECRET ...`), and the healthcheck fails.
-  `next dev`, `next build` and the test run are not affected.
+  `next dev`, `next build` and the test run are not refused; like a short
+  `GITHUB_PAT_ENCRYPTION_KEY`, a short or placeholder secret keeps the dev
+  server's GitHub token sweep from starting until the value is fixed.
 - `NEXTAUTH_URL` is checked the same way when the production server starts. On
   deploys through agent-relay or deploy-panel (override not loaded) it must be
   in `.env`, like `NEXTAUTH_SECRET`. The check refuses only what NextAuth

@@ -48,7 +48,7 @@ describe("findStartupConfigProblems", () => {
   it("does not flag a random secret that merely starts with other text", () => {
     expect(
       findStartupConfigProblems({
-        NEXTAUTH_SECRET: "yours3cr3tvalue0123456789abcdef",
+        NEXTAUTH_SECRET: "yours3cr3tvalue0123456789abcdefg",
         NEXTAUTH_URL: "https://forge.example.com",
       }),
     ).toEqual([]);
@@ -239,6 +239,57 @@ describe("GITHUB_PAT_ENCRYPTION_KEY", () => {
   it("assertStartupConfig refuses to serve with a bad key", () => {
     expect(() => assertStartupConfig({ ...base, GITHUB_PAT_ENCRYPTION_KEY: "short" })).toThrow(
       /Refusing to serve: GITHUB_PAT_ENCRYPTION_KEY/,
+    );
+  });
+});
+
+describe("NEXTAUTH_SECRET length floor", () => {
+  const url = { NEXTAUTH_URL: "https://forge.example.com" };
+  const tooShort = [expect.stringContaining("NEXTAUTH_SECRET is shorter than 32 characters")];
+  const notSet = [expect.stringContaining("NEXTAUTH_SECRET is not set")];
+  const isPlaceholder = [expect.stringContaining("NEXTAUTH_SECRET is still the placeholder")];
+
+  it("keeps the missing-secret message for an absent, empty or whitespace-only value", () => {
+    expect(findStartupConfigProblems({ ...url })).toEqual(notSet);
+    expect(findStartupConfigProblems({ ...url, NEXTAUTH_SECRET: "" })).toEqual(notSet);
+    expect(findStartupConfigProblems({ ...url, NEXTAUTH_SECRET: "   " })).toEqual(notSet);
+  });
+
+  it("keeps the placeholder message for a short placeholder (the placeholder is checked before the length)", () => {
+    expect(findStartupConfigProblems({ ...url, NEXTAUTH_SECRET: "your-secret" })).toEqual(isPlaceholder);
+    expect(findStartupConfigProblems({ ...url, NEXTAUTH_SECRET: "changeme-generate-with-openssl" })).toEqual(
+      isPlaceholder,
+    );
+  });
+
+  it("refuses a random secret of 31 characters", () => {
+    expect(findStartupConfigProblems({ ...url, NEXTAUTH_SECRET: "a".repeat(31) })).toEqual(tooShort);
+  });
+
+  it("accepts a secret of exactly 32 characters and one of 33", () => {
+    expect(findStartupConfigProblems({ ...url, NEXTAUTH_SECRET: "a".repeat(32) })).toEqual([]);
+    expect(findStartupConfigProblems({ ...url, NEXTAUTH_SECRET: "a".repeat(33) })).toEqual([]);
+  });
+
+  it("refuses a 20-character secret padded with 20 spaces (the trimmed length counts)", () => {
+    expect(
+      findStartupConfigProblems({ ...url, NEXTAUTH_SECRET: `${"a".repeat(20)}${" ".repeat(20)}` }),
+    ).toEqual(tooShort);
+  });
+
+  it("reports the short secret before a short GITHUB_PAT_ENCRYPTION_KEY (the first problem wins)", () => {
+    expect(
+      findStartupConfigProblems({
+        ...url,
+        NEXTAUTH_SECRET: "s".repeat(20),
+        GITHUB_PAT_ENCRYPTION_KEY: "k".repeat(10),
+      }),
+    ).toEqual(tooShort);
+  });
+
+  it("assertStartupConfig refuses to serve with a short secret", () => {
+    expect(() => assertStartupConfig({ ...url, NEXTAUTH_SECRET: "a".repeat(31) })).toThrow(
+      /Refusing to serve: NEXTAUTH_SECRET is shorter than 32 characters/,
     );
   });
 });

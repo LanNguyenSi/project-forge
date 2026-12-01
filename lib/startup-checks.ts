@@ -13,9 +13,11 @@
 // ("your_nextauth_secret_here-generate-with-openssl-rand-hex-32").
 const PLACEHOLDER = /^your[-_]|generate-with-openssl/i;
 
-// Shortest GITHUB_PAT_ENCRYPTION_KEY accepted when it is set: 32 characters,
-// half of what `openssl rand -hex 32` prints.
-const MIN_PAT_KEY_LENGTH = 32;
+// Shortest secret/key material accepted: 32 characters, half of what
+// `openssl rand -hex 32` prints. Shared by NEXTAUTH_SECRET (which signs
+// sessions and derives the API token hash and the GitHub token key when they
+// are unset) and GITHUB_PAT_ENCRYPTION_KEY.
+const MIN_KEY_MATERIAL_LENGTH = 32;
 
 // Placeholder host of NEXTAUTH_URL ("https://your-forge.example.com"), shipped
 // in .env.example and docker-compose.override.example.yml. Only this exact
@@ -45,9 +47,10 @@ function trustsRequestHost(env: Record<string, string | undefined>): boolean {
 
 /**
  * Problems with the values that key material is derived from (NEXTAUTH_SECRET
- * and GITHUB_PAT_ENCRYPTION_KEY), the first one only. findStartupConfigProblems
+ * and GITHUB_PAT_ENCRYPTION_KEY): missing, a placeholder or shorter than
+ * MIN_KEY_MATERIAL_LENGTH, the first one only. findStartupConfigProblems
  * starts with these; the dev server uses them on their own to skip the GitHub
- * token sweep rather than encrypt with a placeholder.
+ * token sweep rather than encrypt with a weak or placeholder value.
  */
 export function findKeyMaterialProblems(env: Record<string, string | undefined>): string[] {
   const secret = env.NEXTAUTH_SECRET?.trim();
@@ -57,6 +60,15 @@ export function findKeyMaterialProblems(env: Record<string, string | undefined>)
   if (PLACEHOLDER.test(secret)) {
     return [
       "NEXTAUTH_SECRET is still the placeholder from the example files (generate one with: openssl rand -hex 32)",
+    ];
+  }
+  // A short secret is guessable, and it is not only the session signer: the
+  // API token hash and the GitHub token key fall back to it when their own
+  // variable is unset. The placeholder check runs first, so a short value that
+  // still carries the example hint keeps its existing message.
+  if (secret.length < MIN_KEY_MATERIAL_LENGTH) {
+    return [
+      `NEXTAUTH_SECRET is shorter than ${MIN_KEY_MATERIAL_LENGTH} characters (generate one with: openssl rand -hex 32)`,
     ];
   }
   // Optional: unset or empty falls back to NEXTAUTH_SECRET (lib/github-pat.ts).
@@ -69,9 +81,9 @@ export function findKeyMaterialProblems(env: Record<string, string | undefined>)
         "GITHUB_PAT_ENCRYPTION_KEY is still a placeholder (generate one with: openssl rand -hex 32, or leave it unset to use NEXTAUTH_SECRET)",
       ];
     }
-    if (patKey.trim().length < MIN_PAT_KEY_LENGTH) {
+    if (patKey.trim().length < MIN_KEY_MATERIAL_LENGTH) {
       return [
-        `GITHUB_PAT_ENCRYPTION_KEY is shorter than ${MIN_PAT_KEY_LENGTH} characters (generate one with: openssl rand -hex 32, or leave it unset to use NEXTAUTH_SECRET)`,
+        `GITHUB_PAT_ENCRYPTION_KEY is shorter than ${MIN_KEY_MATERIAL_LENGTH} characters (generate one with: openssl rand -hex 32, or leave it unset to use NEXTAUTH_SECRET)`,
       ];
     }
   }
