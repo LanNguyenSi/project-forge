@@ -75,17 +75,6 @@ export async function POST(req: NextRequest) {
     const tempDir = path.join(TEMP_ROOT, sessionId);
     await fs.mkdir(tempDir, { recursive: true });
 
-    // Store metadata for later preview/publish
-    await fs.writeFile(
-      path.join(tempDir, ".forge-meta.json"),
-      JSON.stringify({
-        tokenId: tokenRecord.id,
-        userId: tokenRecord.userId,
-        projectName: input.projectName,
-        createdAt: new Date().toISOString(),
-      }),
-    );
-
     // Step 1: Run planforge
     const { planforgeInput } = await buildPlanforgeInput({
       projectName: input.projectName,
@@ -113,6 +102,23 @@ export async function POST(req: NextRequest) {
       outdir: tempDir,
       timeoutMs: GENERATION_TIMEOUT_MS,
     });
+
+    // Store metadata for later preview/publish. Written only after the
+    // archive is extracted: the extraction refuses a root-level
+    // .forge-meta.json or .forge-published, which it could not do if forge's
+    // own record were already in the dir, and flag "wx" makes a file that is
+    // somehow there fail the request instead of being replaced.
+    await fs.writeFile(
+      path.join(tempDir, ".forge-meta.json"),
+      JSON.stringify({
+        tokenId: tokenRecord.id,
+        userId: tokenRecord.userId,
+        projectName: input.projectName,
+        createdAt: new Date().toISOString(),
+      }),
+      { flag: "wx" },
+    );
+
     // Fail loud if scaffoldkit didn't run or exited nonzero — without this
     // the preview would silently reflect planning-only artifacts.
     assertScaffoldkitRan(planforgeResult);

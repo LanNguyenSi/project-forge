@@ -363,11 +363,30 @@ function isGitMetadataName(name: string): boolean {
   return name.toLowerCase() === ".git";
 }
 
+const FORGE_BOOKKEEPING_KIND = "forge bookkeeping entry";
+
+/**
+ * The generate routes record the session owner in `.forge-meta.json` at the
+ * root of the session dir, and the v1 publish route takes its lock with
+ * `.forge-published` there. Both are read back as trusted state (owner check,
+ * TTL, repository name, 409 on publish), so an archive entry with either name
+ * at the root would replace or pre-seed forge's own record. Matching ignores
+ * ASCII letter case, like the `.git` rule, so a case-insensitive filesystem
+ * cannot be used to collide with them either. Only the root is read: entries
+ * with these names deeper in the tree are ordinary files, and names that
+ * merely contain them (`.forge-meta.json.bak`) are different names.
+ */
+function isForgeBookkeepingName(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower === ".forge-meta.json" || lower === ".forge-published";
+}
+
 /**
  * Returns the first entry under `root` (sorted order, depth first) that is a
- * `.git` entry (checked by name before its kind, and never entered), or
- * anything but a regular file with one name or a directory, or null when the
- * tree is plain. A link's target is never read or reported.
+ * `.git` entry at any depth or a forge bookkeeping entry at the root (both
+ * checked by name before the kind, and never entered), or anything but a
+ * regular file with one name or a directory, or null when the tree is plain.
+ * A link's target is never read or reported.
  */
 export async function findDisallowedEntry(root: string): Promise<DisallowedEntry | null> {
   const walk = async (dir: string): Promise<DisallowedEntry | null> => {
@@ -379,6 +398,10 @@ export async function findDisallowedEntry(root: string): Promise<DisallowedEntry
       // kind check and is never entered.
       if (isGitMetadataName(name)) {
         return { kind: GIT_METADATA_KIND, path: rel() };
+      }
+      // Same for forge's own bookkeeping names, at the walk root only.
+      if (dir === root && isForgeBookkeepingName(name)) {
+        return { kind: FORGE_BOOKKEEPING_KIND, path: rel() };
       }
       const stat = await fs.lstat(full);
       const kind = describeKind(stat);

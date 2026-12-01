@@ -18,6 +18,7 @@ import { SESSION_UUID_RE, readForgeMeta, isSessionExpired } from "@/lib/v1-share
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { DEFAULT_MAX_BODY_BYTES } from "@/lib/limits";
 import { readGithubPat } from "@/lib/github-pat";
+import { publishGitEnv } from "@/lib/publish-git";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 
@@ -182,10 +183,8 @@ async function createAndPushRepo(projectDir: string, repoName: string, githubPat
   // clone_url is https://github.com/user/repo.git — inject token as username.
   const authedUrl = repo.clone_url.replace("https://", `https://x-access-token:${githubPat}@`);
 
-  const gitEnv = { GIT_TERMINAL_PROMPT: "0" };
-
   const git = (args: string[], timeoutMs = GIT_COMMAND_TIMEOUT_MS) =>
-    runCommand("git", args, { cwd: projectDir, timeoutMs, env: { ...process.env, ...gitEnv } });
+    runCommand("git", args, { cwd: projectDir, timeoutMs, env: publishGitEnv() });
 
   await git(["init", "-b", "main"]);
   await excludePlanforgeArtifactsFromPublish(projectDir);
@@ -193,9 +192,9 @@ async function createAndPushRepo(projectDir: string, repoName: string, githubPat
   await git(["config", "user.email", "forge@project-forge.dev"]);
   await git(["config", "user.name", "project-forge"]);
   await git(["add", "-A"]);
-  await git(["commit", "-m", "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge · Scaffolded with scaffoldkit"]);
+  await git(["commit", "--no-verify", "-m", "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge · Scaffolded with scaffoldkit"]);
   await git(["remote", "add", "origin", authedUrl]);
-  await git(["push", "-u", "origin", "main"], GIT_PUSH_TIMEOUT_MS);
+  await git(["push", "--no-verify", "-u", "origin", "main"], GIT_PUSH_TIMEOUT_MS);
   // Neutralize PAT from .git/config immediately after push
   await git(["remote", "set-url", "origin", repo.clone_url]);
 
