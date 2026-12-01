@@ -244,6 +244,25 @@ before working on the codebase.
 - Run `npm run typecheck`, `npm run lint`, `npm run build`, and `npm test` after
   AI-generated changes; `npm run test:coverage` applies CI's coverage thresholds
 
+### Specs before code (spec-gate)
+
+A request with open design questions can be turned into a reviewed spec
+before implementation, with [spec-gate](https://www.npmjs.com/package/@lannguyensi/spec-gate).
+Specs live in `specs/<id>/` and reach `main` through a pull request of their
+own; the implementation follows in a later pull request. spec-gate reads two
+files from `.spec-gate/`, each changed only by a person in a pull request of
+its own:
+
+- `commands.yaml`: the only commands a spec-gate runner may execute here
+  (selector discovery with `vitest list --filesOnly`, one test file per run
+  with `vitest run`, plus `typecheck` and `lint`).
+- `config.yaml`: who may approve a spec (`approvers`) and which accounts are
+  agents whose approve never counts (`agent_identities`).
+
+`spec-gate approve-check` counts an approval only when the branch rules of
+`main` require an approving review, so `main` requires one; administrators
+can still merge other pull requests through the ruleset bypass.
+
 ## Communication
 
 - Prefer async: comments on PRs and issues over meetings
