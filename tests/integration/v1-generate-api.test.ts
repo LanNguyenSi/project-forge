@@ -67,9 +67,11 @@ vi.mock('@/lib/v1-shared', async () => {
 });
 
 import { validateApiToken } from '@/lib/db';
+import { runPlanforgeViaHttp } from '@/lib/planforge-client';
 import { POST } from '@/app/api/v1/generate/route';
 
 const mValidateToken = vi.mocked(validateApiToken);
+const mRunPlanforge = vi.mocked(runPlanforgeViaHttp);
 
 // The route reads FORGE_TEMP_DIR at module-load time; use the same default here.
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? '/tmp/project-forge';
@@ -249,5 +251,54 @@ describe('POST /api/v1/generate', () => {
     if (body.sessionId) {
       createdDirs.push(path.join(TEMP_ROOT, body.sessionId as string));
     }
+  });
+
+  // -------------------------------------------------------------------------
+  // Ownership record: written after the planforge archive is extracted, with
+  // an exclusive create, so an archive can neither replace nor pre-seed it.
+  // -------------------------------------------------------------------------
+
+  it('writes the record after the planforge call, with the token owner, token id and input name', async () => {
+    mValidateToken.mockResolvedValue(tokenRecord() as never);
+    let entriesDuringCall: string[] | null = null;
+    mRunPlanforge.mockImplementationOnce((async (opts: { outdir: string }) => {
+      entriesDuringCall = await fs.readdir(opts.outdir);
+      return { scaffoldkit: { exitCode: 0, ran: true } };
+    }) as never);
+
+    const res = await POST(makeReq('pf_test', { projectName: 'my-proj', summary: 'A test' }));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const dir = path.join(TEMP_ROOT, body.sessionId as string);
+    createdDirs.push(dir);
+
+    // Not there yet while the archive is being extracted.
+    expect(entriesDuringCall).toEqual([]);
+    const meta = JSON.parse(await fs.readFile(path.join(dir, '.forge-meta.json'), 'utf8'));
+    expect(meta.userId).toBe('user-1');
+    expect(meta.tokenId).toBe('tok-1');
+    expect(meta.projectName).toBe('my-proj');
+    expect(typeof meta.createdAt).toBe('string');
+  });
+
+  it('500 and the session dir is removed when the planforge step leaves a .forge-meta.json behind', async () => {
+    mValidateToken.mockResolvedValue(tokenRecord() as never);
+    let sessionDir = '';
+    mRunPlanforge.mockImplementationOnce((async (opts: { outdir: string }) => {
+      sessionDir = opts.outdir;
+      await fs.writeFile(
+        path.join(opts.outdir, '.forge-meta.json'),
+        JSON.stringify({ userId: 'someone-else', projectName: 'x', createdAt: '2999-01-01T00:00:00.000Z' }),
+      );
+      return { scaffoldkit: { exitCode: 0, ran: true } };
+    }) as never);
+
+    const res = await POST(makeReq('pf_test', { projectName: 'my-proj', summary: 'A test' }));
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/generation failed/i);
+    expect(sessionDir).not.toBe('');
+    await expect(fs.stat(sessionDir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });

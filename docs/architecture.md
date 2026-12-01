@@ -157,13 +157,13 @@ sequenceDiagram
   participant G as GitHub
   participant D as SQLite
   C->>A: POST /api/v1/generate
-  A->>T: write .forge-meta.json
   opt AI provider configured
     A->>AI: intake enrichment
   end
   A->>P: POST /api/generate (Bearer service token)
   P-->>A: SSE done event with outputTarGz
-  A->>T: untar scaffold
+  A->>T: untar scaffold (refuses links, .git, root .forge-meta.json and .forge-published)
+  A->>T: write .forge-meta.json (exclusive create)
   opt AI provider configured
     A->>AI: post-scaffold review
   end
