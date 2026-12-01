@@ -98,7 +98,7 @@ export default function LandingPage() {
           {/* CTAs — heat gradient reserved for primary action only */}
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link
-              href="/login"
+              href="/create"
               className="rounded-btn bg-heat px-8 py-3.5 font-display font-medium text-forge-void hover:opacity-90 transition-opacity text-base"
             >
               Create a project &rarr;

@@ -69,3 +69,27 @@ describe("PublicNav skip link", () => {
     expect(className).toContain("focus:not-sr-only");
   });
 });
+
+describe("PublicNav one-line header at 390 px", () => {
+  it("keeps the brand text on one line", () => {
+    render(<PublicNav />);
+    const brand = screen.getByText("project-forge");
+    expect(brand.className.split(/\s+/)).toContain("whitespace-nowrap");
+  });
+
+  it("keeps Get Started on one line and pointing at the sign-in page", () => {
+    render(<PublicNav />);
+    const cta = screen.getByRole("link", { name: "Get Started" });
+    expect(cta.className.split(/\s+/)).toContain("whitespace-nowrap");
+    expect(cta.getAttribute("href")).toBe("/login");
+  });
+
+  it("hides the duplicate Login link below sm (Get Started reaches the same page)", () => {
+    render(<PublicNav />);
+    const login = screen.getByRole("link", { name: "Login" });
+    const classes = login.className.split(/\s+/);
+    expect(classes).toContain("hidden");
+    expect(classes).toContain("sm:inline-flex");
+    expect(login.getAttribute("href")).toBe("/login");
+  });
+});

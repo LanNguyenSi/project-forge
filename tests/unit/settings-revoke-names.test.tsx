@@ -97,3 +97,32 @@ describe("settings page Revoke buttons", () => {
     expect(within(dialog).queryByText(/pf_aaaaaaa/)).toBeNull();
   });
 });
+
+describe("settings page Copy token button", () => {
+  it("gives the copy button a 44 by 44 px hit box and keeps its name", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: { method?: string }) => {
+        if (url.includes("/api/dashboard/tokens") && init?.method === "POST") {
+          return { ok: true, json: async () => ({ ok: true, token: { token: "pf_created1" } }) };
+        }
+        return {
+          ok: true,
+          json: async () =>
+            url.includes("/pat")
+              ? { ok: true, githubPat: "" }
+              : { ok: true, tokens: servedTokens, user: {} },
+        };
+      }),
+    );
+    render(<SettingsPage />);
+    const nameInput = await screen.findByLabelText("API token name");
+    fireEvent.change(nameInput, { target: { value: "my-agent" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create Token" }));
+    const copy = await screen.findByRole("button", { name: "Copy to clipboard" });
+    const classes = copy.className.split(/\s+/);
+    expect(classes).toContain("h-11");
+    expect(classes).toContain("w-11");
+    expect(copy.getAttribute("aria-label")).toBe("Copy to clipboard");
+  });
+});
