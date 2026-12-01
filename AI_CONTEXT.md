@@ -67,6 +67,7 @@ project-forge/
 │   ├── PreviewPanel.tsx          # Generated scaffold preview
 │   ├── ConfirmModal.tsx          # Confirmation dialog
 │   ├── ErrorModal.tsx            # Error dialog
+│   ├── CopyButton.tsx            # 44 px copy-to-clipboard button (/create clone line, /settings token)
 │   └── DialogShell.tsx           # Shared modal shell
 │
 ├── lib/                          # Core business logic
