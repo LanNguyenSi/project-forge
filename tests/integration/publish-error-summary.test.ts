@@ -41,7 +41,7 @@ vi.mock("@/lib/subprocess", () => ({
   runCommand: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }),
 }));
 
-import { prisma, validateApiToken, reserveUsage } from "@/lib/db";
+import { prisma, validateApiToken, reserveUsage, GITHUB_REPO_CREATE_TIMEOUT_MS } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { POST as legacyPublish } from "@/app/api/publish/route";
 import { POST as v1Publish } from "@/app/api/v1/publish/route";
@@ -391,17 +391,24 @@ describe("POST /api/v1/publish: status codes pinned", () => {
 describe("POST /api/publish (legacy): repo-create call is bounded", () => {
   const TIMEOUT_SENTENCE = "GitHub did not answer in time. Publish again in a few minutes.";
 
-  it("passes an AbortSignal to the repo-create fetch", async () => {
+  it("passes AbortSignal.timeout(GITHUB_REPO_CREATE_TIMEOUT_MS) to the repo-create fetch", async () => {
     const sessionId = "a1111111-0000-4000-8000-0000000000a1";
     await setupSession(sessionId);
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response("{}", { status: 500 }));
-    await legacyPublish(legacyReq({ sessionId, projectName: "demo" }));
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("https://api.github.com/user/repos");
-    expect(init.signal).toBeInstanceOf(AbortSignal);
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await legacyPublish(legacyReq({ sessionId, projectName: "demo" }));
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://api.github.com/user/repos");
+      expect(timeoutSpy).toHaveBeenCalledTimes(1);
+      expect(timeoutSpy).toHaveBeenCalledWith(GITHUB_REPO_CREATE_TIMEOUT_MS);
+      expect(init.signal).toBe(timeoutSpy.mock.results[0].value);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 
   it("500 with the timeout sentence (not the generic one) and the temp dir removed", async () => {

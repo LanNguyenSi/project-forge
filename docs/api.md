@@ -229,6 +229,6 @@ Errors use the shape `{ ok: false, error: <code>, message }`:
 | 401 | GitHub token verification failed, or `githubLogin` differs from the verified login |
 | 403 | The login is not in `ALLOWED_GITHUB_LOGINS` (when that variable is set) |
 | 409 | A row that has no linked GitHub id and no password (one created by an older GitHub sign-in on the web UI; web sign-ins now record the id) holds the GitHub email, or a password account without a GitHub id holds the email and any row is already on the placeholder `github-<id>@noreply` (see below), or another GitHub identity holds the verified email, or a row without a GitHub id and without a password already sits on the placeholder while GitHub lists no verified address for the account. A password account holding the email alone no longer causes it |
+| 429 | `rate_limited`: more than 60 calls in an hour from one client address (see Rate limit above); GitHub is not called for the refused request |
 | 503 | `upstream_unavailable`: GitHub could not be reached, or could not list the account's emails (nothing is written) |
-| 429 | `rate_limited`: more than 60 calls in an hour from one client address (see below); GitHub is not called for the refused request |
 | 500 | Unexpected error during verification |

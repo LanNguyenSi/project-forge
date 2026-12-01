@@ -177,6 +177,25 @@ describe("broker budget (takeBrokerRegisterAttempt)", () => {
     expect(takeBrokerRegisterAttempt(addr(0), 0)).toBe(false);
   });
 
+  it("evicts the oldest entry below the broker cap when the map is full", () => {
+    for (let i = 0; i < MAX_TRACKED_REGISTER_KEYS; i++) {
+      for (let j = 0; j < REGISTER_MAX_ATTEMPTS; j++) takeBrokerRegisterAttempt(addr(i), 0);
+    }
+    expect(trackedBrokerRegisterKeyCount()).toBe(MAX_TRACKED_REGISTER_KEYS);
+    expect(takeBrokerRegisterAttempt("9.9.9.9", 0)).toBe(true);
+    expect(trackedBrokerRegisterKeyCount()).toBe(MAX_TRACKED_REGISTER_KEYS);
+    // The new address is tracked: it is refused after the broker cap.
+    for (let j = 1; j < BROKER_REGISTER_MAX_ATTEMPTS; j++) {
+      expect(takeBrokerRegisterAttempt("9.9.9.9", 0)).toBe(true);
+    }
+    expect(takeBrokerRegisterAttempt("9.9.9.9", 0)).toBe(false);
+    // The oldest entry was evicted: its budget starts fresh (count 1, not 6).
+    for (let j = 0; j < BROKER_REGISTER_MAX_ATTEMPTS; j++) {
+      expect(takeBrokerRegisterAttempt(addr(0), 0)).toBe(true);
+    }
+    expect(takeBrokerRegisterAttempt(addr(0), 0)).toBe(false);
+  });
+
   it("is independent of the registration budget in both directions", () => {
     for (let i = 0; i < REGISTER_MAX_ATTEMPTS; i++) takeRegisterAttempt("203.0.113.9", 0);
     expect(takeRegisterAttempt("203.0.113.9", 0)).toBe(false);
