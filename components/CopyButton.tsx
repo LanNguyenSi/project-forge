@@ -6,8 +6,9 @@ import { useState } from "react";
  * One copy-to-clipboard button for every place that copies a command or a
  * secret. The hit box is 44 by 44 px (the repo floor for small buttons): the
  * glyph stays 16 px, `h-11 w-11` centres it, and the negative margins pull the
- * box back so the line it sits in does not grow. A check mark replaces the
- * glyph for 2 s after a click.
+ * box back so the line it sits in barely grows (not at all for a 20 px text
+ * line with room above and below, a few px for a tight `text-sm` row). A check
+ * mark replaces the glyph for 2 s after a click.
  */
 export function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
