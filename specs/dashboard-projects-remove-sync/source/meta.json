@@ -1,0 +1,124 @@
+{
+  "adapter": "file",
+  "origin": "/Users/lannguyensi/git/pandora/.ai/runs/2026-12-01-forge-projects-delete-sync/ticket.md",
+  "fetched_at": "2026-12-01T15:21:43.979Z",
+  "sha256": "d0317c6a011e2ea4446368499248cafa4774a691df4e27d55215e425d6ba1992",
+  "trust": "untrusted",
+  "sections": [
+    {
+      "name": "body",
+      "author": "LanNguyenSi",
+      "sha256": "d0317c6a011e2ea4446368499248cafa4774a691df4e27d55215e425d6ba1992"
+    }
+  ],
+  "attachments": [],
+  "raw": true,
+  "lines": [
+    {
+      "id": "L1-345d5e99e11c",
+      "kind": "text"
+    },
+    {
+      "id": "L2-88463ac5362c",
+      "kind": "text"
+    },
+    {
+      "id": "L3-f3924256c2f9",
+      "kind": "text"
+    },
+    {
+      "id": "L4-83aa2f83a106",
+      "kind": "text"
+    },
+    {
+      "id": "L5-0ef6e42b3d0e",
+      "kind": "text"
+    },
+    {
+      "id": "L6-fde5681505e2",
+      "kind": "text"
+    },
+    {
+      "id": "L7-c0cadba7220e",
+      "kind": "text"
+    },
+    {
+      "id": "L8-29c0884aa623",
+      "kind": "text"
+    },
+    {
+      "id": "L9-63a07ead784b",
+      "kind": "text"
+    },
+    {
+      "id": "L10-9e4f263432c6",
+      "kind": "text"
+    },
+    {
+      "id": "L11-2d4c7066a8ef",
+      "kind": "text"
+    },
+    {
+      "id": "L12-20b94d1d4d82",
+      "kind": "text"
+    },
+    {
+      "id": "L13-ecb20f0bbcbd",
+      "kind": "text"
+    },
+    {
+      "id": "L14-2e669d4b46e5",
+      "kind": "text"
+    },
+    {
+      "id": "L15-a14ce6a83c0b",
+      "kind": "text"
+    },
+    {
+      "id": "L16-6632a53ee67e",
+      "kind": "text"
+    },
+    {
+      "id": "L17-99e017aee55c",
+      "kind": "text"
+    },
+    {
+      "id": "L18-4b53ebba81f3",
+      "kind": "text"
+    },
+    {
+      "id": "L19-47db0a7bb92c",
+      "kind": "text"
+    },
+    {
+      "id": "L20-2e493bfdb6e5",
+      "kind": "text"
+    },
+    {
+      "id": "L21-4a2243bb9108",
+      "kind": "text"
+    },
+    {
+      "id": "L22-36a53183cf75",
+      "kind": "text"
+    },
+    {
+      "id": "L23-4a1fef03d25f",
+      "kind": "text"
+    },
+    {
+      "id": "L24-4f9f5ef04c1c",
+      "kind": "text"
+    },
+    {
+      "id": "L25-584ee9e0ac0f",
+      "kind": "text"
+    },
+    {
+      "id": "L26-e05cd5f99976",
+      "kind": "text"
+    }
+  ],
+  "base_commit": "0c65b64d7b2ece2d940d49a7b1e87ce4e7a13942",
+  "commands_ref": "0c65b64d7b2ece2d940d49a7b1e87ce4e7a13942"
+}

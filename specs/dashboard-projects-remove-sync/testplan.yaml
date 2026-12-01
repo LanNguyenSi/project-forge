@@ -1,0 +1,77 @@
+- id: TP-1
+  covers: [AC-3, AC-4, AC-5, AC-18, DF-1]
+  kind: red-first
+  claim: "the session-authenticated DELETE /api/dashboard/projects soft-deletes only the caller's own live entry, answers per DF-1 otherwise, refuses a stale session, and calls no GitHub endpoint"
+  input: "DELETE /api/dashboard/projects with no session; with a stale session (authAt before sessionsValidAfter) and an own live id; with a session and no id; with an unknown id; with another user's id; with an own already removed id; with an own live id; globalThis.fetch spied throughout"
+  expected: "401, 401, 400, 404, 404 and 409 with no row changed; 200 with ok true and only deletedAt set on the own row, repoUrl unchanged, and a following GET /api/dashboard/projects no longer lists it; fetch never called"
+  oracle: "AC-3, AC-4, AC-5, AC-18 and DF-1"
+  level: integration
+  seam: "DELETE export of app/api/dashboard/projects/route.ts, with next-auth getServerSession and the prisma client of @/lib/db mocked by an in-memory fixture as in tests/integration/dashboard-projects-route.test.ts"
+  red_reason: "app/api/dashboard/projects/route.ts exports only GET today, so the DELETE handler the test imports is undefined"
+  notes: "The no-GitHub check spies on globalThis.fetch only; kept, because every GitHub call in the repository goes through fetch (lib/github.ts) and no other HTTP client is a dependency. Cold read round 2 rated this low."
+- id: TP-2
+  covers: [AC-1, AC-2]
+  kind: red-first
+  claim: "the card offers a remove control per entry, removes nothing on cancel, and after a confirmed successful removal reloads the list and shows the server's entries, not-shown count and empty state"
+  input: "ProjectsCard rendered with fetch stubbed so the first GET /api/dashboard/projects answers entries A, B, C with total 5 and the next GET answers B, C, D with total 4; remove activated on A and cancelled; remove activated on A again and confirmed with the DELETE answering 200; remove activated on B and confirmed with the DELETE answering 500; separately, a card whose first GET answers only entry E with total 1 and whose next GET answers no entry with total 0, E removed and confirmed with the DELETE answering 200"
+  expected: "the confirmation names the project name; cancel sends no DELETE and keeps A, B and C with the line 2 more projects not shown; confirm sends exactly one DELETE /api/dashboard/projects?id=<id of A> followed by one GET /api/dashboard/projects; the card then lists B, C and D and the line says 1 more project not shown; on 500 B stays listed; removing E leads to a second GET and the existing empty state"
+  oracle: "AC-1 and AC-2"
+  level: unit
+  seam: "components/dashboard/ProjectsCard.tsx rendered with fetch stubbed via vi.stubGlobal, as in tests/unit/dashboard-projects-card.test.tsx"
+  red_reason: "ProjectsCard renders no remove control today, so the test finds no control to activate"
+- id: TP-3
+  covers: [AC-5, AC-7, AC-8, AC-9, AC-12, AC-13, AC-14, AC-16, AC-18, AC-19, DF-6, DF-8, DF-9]
+  kind: red-first
+  claim: "the sync check validates the stored token first, keeps to 5 requests in flight and 60 seconds, looks up at most 100 newest live entries only with GET and the stored token, sorts each into not found, link change or unchecked, and changes no entry"
+  input: "POST /api/dashboard/projects/sync with no session; for a user without a stored token; with a stale session; for users whose GET /user answers 401, 403 and 404; for one whose GET /user throws a network error; for a user with a valid token and entries whose lookups answer 200 with the full_name of the repoUrl, 200 with a full_name that differs from the repoUrl only in letter case, 404, 200 with a body whose full_name and html_url name another owner and repository (the final answer of a followed redirect, response.redirected left false), 503, and a fetch rejected with a TimeoutError, plus one entry with a repoUrl that is not a github.com repository URL; for a user with 102 live entries whose third newest has an unparsable repoUrl and whose lookups answer at once; under vi.useFakeTimers (DF-9), for a user with 100 live entries where GET /user and every lookup answer after 4.5 s of fake time, the stub counting the requests in flight; and, under vi.useFakeTimers, for a user with three live entries whose first and third lookups answer 404 at once and whose second lookup answers only when its abort signal fires; globalThis.fetch spied and answering per URL"
+  expected: "no session and stale session: 401, ok false, fetch never called; no token: non-2xx, ok false, fetch never called; GET /user 401, 403 and 404: only GET /user called, no repository lookup, answer marks the token as rejected; network error: only GET /user called, answer marks GitHub as unreachable; valid token: GET /user then one GET /repos/{owner}/{repo} per parsable entry with Authorization Bearer <stored token> and a 5 second abort signal, every GitHub request a GET, not found holds only the 404 entry by id and project name, the case-only entry is in no list, link change holds the entry whose body names another repository with old and new full name, unchecked holds the 503, timeout and unparsable entries; 102 entries: exactly 100 repository lookups, for the newest 102 except the third newest and the oldest, and the unchecked list holds those two; slow case: never more than 5 requests in flight, the step answers once 60 s of fake time have passed, the 60 entries whose lookups answered by then (12 rounds of 5 after the token check) are sorted by their answers, and the other 40 are in the unchecked list; hanging lookup: after 5 s of fake time its signal is aborted, the step answers with the first and third entries in the not-found list and the second in the unchecked list, before 60 s of fake time; no row changed in any case"
+  oracle: "AC-5, AC-7, AC-8, AC-9, AC-12, AC-13, AC-14, AC-16, AC-18, AC-19, DF-6, DF-8 and DF-9"
+  level: integration
+  seam: "POST export of app/api/dashboard/projects/sync/route.ts (DF-5), with getServerSession, @/lib/db prisma and readGithubPat mocked, fetch spied as in tests/unit/github.test.ts"
+  red_reason: "app/api/dashboard/projects/sync/route.ts does not exist, so the import of its POST handler fails"
+- id: TP-4
+  covers: [AC-10, AC-11, AC-12, AC-13, AC-15, AC-19]
+  kind: red-first
+  claim: "the card shows the sync result in a confirmation worded as not found or not accessible, lists link changes and unchecked entries, and sends one apply request with exactly the confirmed entries only after the user confirms"
+  input: "ProjectsCard rendered for a user with githubPatConnected true, fetch stubbed to list six entries and to answer the sync check with three not-found entries N1, N2 and N3, one link change and one unchecked entry; the sync started and the confirmation cancelled; the sync started again and confirmed, with the apply answering N1 removed, N2 kept, N3 not checked (its recheck ran out of budget), and the link change updated with its new repoUrl and project name"
+  expected: "the confirmation lists the three not-found project names with a text containing \"not found or not accessible with your GitHub token\" and not the word deleted, the link change with old and new name, and the unchecked entry under \"could not be checked\"; cancel sends no apply request; confirm sends one POST /api/dashboard/projects/sync/apply with remove holding exactly N1, N2 and N3 and relink holding exactly the link-change id; one GET /api/dashboard/projects follows the apply answer, stubbed without the removed entry and with the new repoUrl of the updated entry; afterwards N1 is gone, N2 is still listed with a note that it was found again, N3 is shown under \"could not be checked\" and not as found again, and the updated entry shows its new name"
+  oracle: "AC-10, AC-11, AC-12, AC-13, AC-15 and AC-19"
+  level: unit
+  seam: "components/dashboard/ProjectsCard.tsx rendered with fetch stubbed via vi.stubGlobal"
+  red_reason: "ProjectsCard has no sync control and calls no sync route today, so no confirmation appears and no apply request is sent"
+- id: TP-5
+  covers: [AC-3]
+  kind: stays-green
+  claim: "GET /api/dashboard/projects leaves out soft-deleted entries"
+  probe_hint: "drop deletedAt: null from the where of GET in app/api/dashboard/projects/route.ts, and the test excludes soft-deleted rows must fail"
+- id: TP-6
+  covers: [AC-6]
+  kind: stays-green
+  claim: "reserveUsage counts soft-deleted rows with a repoUrl toward the daily limit"
+  probe_hint: "add AND deletedAt IS NULL to the count of reserveUsage in lib/db.ts, and the test counts soft-deleted projects, as before must fail"
+- id: TP-7
+  covers: [NG-1]
+  kind: stays-green
+  claim: "DELETE /api/v1/projects still refuses another user's row"
+  probe_hint: "drop userId from the findFirst where of DELETE in app/api/v1/projects/route.ts, and the 404 test for user B's row must fail"
+  notes: "Pins the owner check only; the 409 and soft-delete behaviour of the v1 DELETE has no existing test, and NG-1 names app/api/v1/projects/route.ts so drift reports any change to it."
+- id: TP-8
+  covers: [AC-4, AC-5, AC-7, AC-8, AC-11, AC-15, AC-18, AC-19, DF-7, DF-8, DF-9]
+  kind: red-first
+  claim: "the sync apply step rechecks every confirmed entry on GitHub, applies to each id only the rule of the list it came in, removes only own live entries of the removal list still answering 404, updates a relink entry only from its own lookup, keeps and reports the rest, and refuses stale sessions"
+  input: "POST /api/dashboard/projects/sync/apply with no session; with a stale session; for a user without a stored token; for a user whose GET /user answers 401; for one whose GET /user throws a network error; for a user with a valid token and body {remove: [A, B, C, L, F, G, U], relink: [D, E, H, M]}, where A is own and live and still 404, B own and live now 200 under its old full_name, C own and live now 200 with another full_name, D own and live 200 with another full_name and the body also carrying a different URL for it, E own and live now 404, H own and live now 200 with a full_name that differs from its repoUrl only in letter case, L own and live answering 503, M own and live answering 429, F another user's id, G an own already removed id and U an unknown id; under vi.useFakeTimers (DF-9), a body {remove: [J, K], relink: []} of two own live entries where J answers 404 at once and K answers only when its abort signal fires; and, under vi.useFakeTimers, a body {remove: [...], relink: []} of 100 own live entries where GET /user and every lookup answer 404 after 4.5 s of fake time, the stub counting the requests in flight; globalThis.fetch spied and answering per URL"
+  expected: "no session and stale session: 401; no token: non-2xx, ok false; rejected token and unreachable GitHub: only GET /user called; in these cases no repository lookup and no row changes; valid token: every GitHub request is a GET with a 5 second abort signal, one repository lookup each for A, B, C, D, E, H, L and M and none for F, G and U; A gets deletedAt set and repoUrl kept and is reported removed; B and C are unchanged (C keeps its old repoUrl) and reported kept; D gets repoUrl set to the html_url of the lookup, not the body value, deletedAt stays null, and is reported updated with that repoUrl and its project name; E and H are unchanged (deletedAt null, H keeps its repoUrl) and reported kept; L and M are unchanged (deletedAt null, repoUrl kept) and reported as not checked, not kept; F, G and U change no row; slow case: never more than 5 requests in flight, the step answers once 60 s of fake time have passed, the 60 entries whose lookups answered by then get deletedAt set, and the other 40 are unchanged and reported as not checked; hanging lookup: after 5 s of fake time K's signal is aborted, and before 60 s of fake time the step answers with J given deletedAt and reported removed and K unchanged and reported as not checked"
+  oracle: "AC-4, AC-5, AC-7, AC-8, AC-11, AC-15, AC-18, AC-19, DF-7, DF-8 and DF-9"
+  level: integration
+  seam: "POST export of app/api/dashboard/projects/sync/apply/route.ts (DF-5), with getServerSession, @/lib/db prisma and readGithubPat mocked, fetch spied"
+  red_reason: "app/api/dashboard/projects/sync/apply/route.ts does not exist, so the import of its POST handler fails"
+- id: TP-9
+  covers: [AC-16, AC-17]
+  kind: red-first
+  claim: "the card disables the sync for users without a stored token and tells a rejected token apart from an unreachable GitHub"
+  input: "ProjectsCard rendered for a user with githubPatConnected false, the sync control activated; rendered for a user with githubPatConnected true and the sync check answering rejected token; and answering GitHub unreachable"
+  expected: "no token: the sync control is disabled, a hint links to /settings, and no request to /api/dashboard/projects/sync is sent; rejected token: a hint with a link to /settings to reconnect GitHub and no not-found list; unreachable: a message containing \"try again later\" and no not-found list"
+  oracle: "AC-16 and AC-17"
+  level: unit
+  seam: "components/dashboard/ProjectsCard.tsx rendered with the githubPatConnected prop of DF-3 and fetch stubbed via vi.stubGlobal"
+  red_reason: "ProjectsCard has no sync control today, so there is no disabled control, hint or token-failure message to find"

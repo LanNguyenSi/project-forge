@@ -1,0 +1,29 @@
+{
+  "single_goal": {
+    "value": "yes",
+    "evidence": "One goal: let the user bring the dashboard 'Your projects' list in line with what still exists on GitHub (L1-345d5e99e11c title 'remove entries and sync with GitHub'; L4-83aa2f83a106/L5-0ef6e42b3d0e 'keine moeglichkeit eintraege zu loeschen, obwohl diese in github bereits geloescht sind'). The two parts (remove per entry L9-63a07ead784b, sync L12-20b94d1d4d82) are two ways to the same outcome, and the operator chose both as one scope (L8-29c0884aa623 'beides')."
+  },
+  "code_related": {
+    "value": "yes",
+    "evidence": "The request asks for new behaviour in project-forge code: a session-authenticated removal on the 'Your projects' card on /dashboard (L9-63a07ead784b, L10-9e4f263432c6) and a GitHub check with the stored token (L12-20b94d1d4d82, L13-ecb20f0bbcbd). The card is components/dashboard/ProjectsCard.tsx, its data route app/api/dashboard/projects/route.ts."
+  },
+  "core_is_decision": {
+    "value": "no",
+    "evidence": "The scope decision is already made: 'The operator was shown the two options below and answered \"beides\" (both)' (L8-29c0884aa623), and the safeguards are listed as accepted (L14-2e669d4b46e5 to L18-4b53ebba81f3). What remains are behaviour details a spec can carry as questions."
+  },
+  "scope_within_request": {
+    "value": "yes",
+    "evidence": "Both parts are what the operator asked for: 'ein sync oder loeschen funktion waere wuenschenswert' (L5-0ef6e42b3d0e, L6-fde5681505e2), narrowed in L9-63a07ead784b to L18-4b53ebba81f3 (removal from project-forge only, GitHub repository not touched L11-2d4c7066a8ef; sync only for users with a stored token L17-99e017aee55c/L18-4b53ebba81f3). The quota rule stays as it is (L23-4a1fef03d25f, L24-4f9f5ef04c1c)."
+  },
+  "multiple_repos": {
+    "value": "no",
+    "evidence": "Only project-forge is named ('schau dir project-forge an', L3-f3924256c2f9). GitHub is called as an external API with the user's token (L12-20b94d1d4d82, L13-ecb20f0bbcbd), and the GitHub repositories are never changed (L11-2d4c7066a8ef)."
+  },
+  "trivial": {
+    "value": "no",
+    "evidence": "Needs at least one new session-authed mutating route, a GitHub lookup per listed repository with the token check, the 404 ambiguity (L25-584ee9e0ac0f, L26-e05cd5f99976), rename handling (L16-6632a53ee67e, L17-99e017aee55c), two confirmation flows in the UI (L10-9e4f263432c6, L16-6632a53ee67e) and tests; not a typo, one-line fix or rename."
+  },
+  "blocking_unknowns": [],
+  "class": "actionable",
+  "rule_version": 1
+}
