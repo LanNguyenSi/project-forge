@@ -131,6 +131,45 @@ describe("publishGitEnv", () => {
     expect(await fired()).toEqual([]);
   }, 60_000);
 
+  it("an inherited GIT_CONFIG_PARAMETERS cannot point git at another hooks dir or fsmonitor", async () => {
+    const outerHooks = path.join(root, "outer-hooks");
+    await fs.mkdir(outerHooks);
+    for (const hook of HOOKS) {
+      await fs.writeFile(path.join(outerHooks, hook), writer(`outer-${hook}`), { mode: 0o755 });
+    }
+    const outer = `'core.hooksPath'='${outerHooks}' 'core.fsmonitor'='${path.join(root, "fsmonitor.sh")}'`;
+    const env = publishGitEnv({ ...process.env, GIT_CONFIG_PARAMETERS: outer });
+    expect(env.GIT_CONFIG_PARAMETERS).toBeUndefined();
+    await publishSequence(isolated(env), false);
+    expect(await fired()).toEqual([]);
+  }, 60_000);
+
+  it("negative control: the same GIT_CONFIG_PARAMETERS next to our pairs fires the outer hooks", async () => {
+    const outerHooks = path.join(root, "outer-hooks");
+    await fs.mkdir(outerHooks);
+    for (const hook of HOOKS) {
+      await fs.writeFile(path.join(outerHooks, hook), writer(`outer-${hook}`), { mode: 0o755 });
+    }
+    const env = {
+      ...publishGitEnv(),
+      GIT_CONFIG_PARAMETERS: `'core.hooksPath'='${outerHooks}'`,
+    };
+    await publishSequence(isolated(env), false);
+    expect(await fired()).toContain("outer-pre-commit");
+  }, 60_000);
+
+  it("drops the variables that would point git at another repository, work tree or index", () => {
+    const env = publishGitEnv({
+      ...process.env,
+      GIT_DIR: "/elsewhere/.git",
+      GIT_WORK_TREE: "/elsewhere",
+      GIT_INDEX_FILE: "/elsewhere/index",
+    });
+    expect(env.GIT_DIR).toBeUndefined();
+    expect(env.GIT_WORK_TREE).toBeUndefined();
+    expect(env.GIT_INDEX_FILE).toBeUndefined();
+  });
+
   it("keeps the other variables of the base env", () => {
     expect(publishGitEnv({ ...process.env, PATH: "/bin", FOO: "bar" })).toMatchObject({ PATH: "/bin", FOO: "bar" });
   });
