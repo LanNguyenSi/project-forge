@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import * as fs from "node:fs";
 
 /**
  * Per-user budgets on the paid AI routes (lib/generate-rate-limit.ts):
@@ -153,10 +154,14 @@ describe.each(generateRoutes)("%s generate budget", (_name, call) => {
       expect((await call()).status).not.toBe(429);
     }
     vi.clearAllMocks();
+    // A refused call must not leave a session directory behind: the gate sits
+    // before the mkdir of the session dir.
+    const dirsBefore = fs.readdirSync(process.env.FORGE_TEMP_DIR as string).sort();
     const res = await call();
     await expectRefused(res, GENERATE_MAX_PER_WINDOW, /too many generate requests/i);
     expectNoPaidCall();
     expect(mPat).not.toHaveBeenCalled();
+    expect(fs.readdirSync(process.env.FORGE_TEMP_DIR as string).sort()).toEqual(dirsBefore);
   });
 
   it("passes again after the window end", async () => {

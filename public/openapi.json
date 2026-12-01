@@ -386,7 +386,7 @@
                     "value": {
                       "ok": false,
                       "error": "Text fields exceed the size limits",
-                      "details": "summary is over 4,000 characters"
+                      "details": "summary is 4,001 chars; limit is 4,000"
                     }
                   }
                 }
@@ -596,7 +596,7 @@
                     "value": {
                       "ok": false,
                       "error": "Text fields exceed the size limits",
-                      "details": "summary is over 4,000 characters"
+                      "details": "summary is 4,001 chars; limit is 4,000"
                     }
                   }
                 }
