@@ -168,6 +168,9 @@ describe("generateTextLimitError", () => {
   it.each([
     [{ summary: 1 }, /^summary must be a string/],
     [{ projectName: 5 }, /^projectName must be a string/],
+    [{ summary: 0 }, /^summary must be a string/],
+    [{ summary: false }, /^summary must be a string/],
+    [{ projectName: 0 }, /^projectName must be a string/],
     [{ features: "x" }, /^features must be an array of strings/],
     [{ constraints: { 0: "x" } }, /^constraints must be an array of strings/],
     [{ features: [1] }, /^features must be an array of strings/],
