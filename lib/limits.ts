@@ -168,3 +168,82 @@ export function attachmentLimitError(attachments: unknown): string | null {
 
   return null;
 }
+
+/**
+ * Per-field caps for the text fields of a generate request. They bound
+ * what a caller can push into the paid prompt: enrichIntake serialises
+ * each field twice (the project input and the derived planforge input),
+ * so the caps sum to at most GENERATE_TEXT_BUDGET_CHARS (pinned by a unit
+ * test) and the doubled text plus the system prompt stays inside the
+ * hosted-provider context. Characters are counted at their JSON-escaped
+ * width (a quote, a backslash or a control character counts 2 to 6), the
+ * form the prompt serialisation puts them in, so the caps bound the escaped
+ * text and not only the string length. Array caps count that width summed
+ * over the entries. The web form enforces the same numbers.
+ */
+export const GENERATE_PROJECT_NAME_MAX_CHARS = 100;
+export const GENERATE_SUMMARY_MAX_CHARS = 4_000;
+export const GENERATE_FEATURES_MAX_CHARS = 8_000;
+export const GENERATE_FEATURES_MAX_ITEMS = 100;
+export const GENERATE_CONSTRAINTS_MAX_CHARS = 4_000;
+export const GENERATE_CONSTRAINTS_MAX_ITEMS = 50;
+export const GENERATE_TARGET_USERS_MAX_CHARS = 2_000;
+export const GENERATE_TARGET_USERS_MAX_ITEMS = 30;
+
+/** Width of `value` as a JSON string body, without the surrounding quotes. */
+function escapedWidth(value: string): number {
+  return JSON.stringify(value).length - 2;
+}
+
+const GENERATE_ARRAY_FIELDS = [
+  { field: "features", maxChars: GENERATE_FEATURES_MAX_CHARS, maxItems: GENERATE_FEATURES_MAX_ITEMS },
+  { field: "constraints", maxChars: GENERATE_CONSTRAINTS_MAX_CHARS, maxItems: GENERATE_CONSTRAINTS_MAX_ITEMS },
+  { field: "targetUsers", maxChars: GENERATE_TARGET_USERS_MAX_CHARS, maxItems: GENERATE_TARGET_USERS_MAX_ITEMS },
+] as const;
+
+/**
+ * Checks the text fields of a generate request against the caps above.
+ * Returns a human-readable reason for the first violation, or null. Fields
+ * are checked in a fixed order: projectName, summary, features,
+ * constraints, targetUsers; for an array, the type, then the item count,
+ * then the summed characters (all counted at their JSON-escaped width, the
+ * text as it is, untrimmed). An absent (undefined or null) field passes:
+ * required-field checks are the caller's job.
+ */
+export function generateTextLimitError(input: unknown): string | null {
+  if (!input || typeof input !== "object") return null;
+  const body = input as Record<string, unknown>;
+
+  const stringFields = [
+    { field: "projectName", maxChars: GENERATE_PROJECT_NAME_MAX_CHARS },
+    { field: "summary", maxChars: GENERATE_SUMMARY_MAX_CHARS },
+  ] as const;
+  for (const { field, maxChars } of stringFields) {
+    const value = body[field];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== "string") return `${field} must be a string`;
+    const width = escapedWidth(value);
+    if (width > maxChars) {
+      return `${field} is ${width.toLocaleString("en-US")} chars; limit is ${maxChars.toLocaleString("en-US")}`;
+    }
+  }
+
+  for (const { field, maxChars, maxItems } of GENERATE_ARRAY_FIELDS) {
+    const value = body[field];
+    if (value === undefined || value === null) continue;
+    if (!Array.isArray(value)) return `${field} must be an array of strings`;
+    if (value.length > maxItems) {
+      return `${field} has ${value.length.toLocaleString("en-US")} items; limit is ${maxItems.toLocaleString("en-US")}`;
+    }
+    let totalChars = 0;
+    for (const entry of value) {
+      if (typeof entry !== "string") return `${field} must be an array of strings`;
+      totalChars += escapedWidth(entry);
+    }
+    if (totalChars > maxChars) {
+      return `${field} total ${totalChars.toLocaleString("en-US")} chars; limit is ${maxChars.toLocaleString("en-US")}`;
+    }
+  }
+
+  return null;
+}

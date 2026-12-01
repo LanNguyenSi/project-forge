@@ -13,6 +13,7 @@ import {
   GENERATE_MAX_BODY_BYTES,
   MIDDLEWARE_BODY_CLONE_LIMIT_BYTES,
   attachmentLimitError,
+  generateTextLimitError,
 } from "@/lib/limits";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
@@ -67,6 +68,16 @@ export async function POST(req: NextRequest) {
     if (attachmentError) {
       return NextResponse.json(
         { ok: false, error: "Attachments exceed the size limits", details: attachmentError },
+        { status: 413 },
+      );
+    }
+
+    // Cap the text fields that reach the paid prompt, before mkdir and
+    // before any AI or planforge call (lib/limits.ts).
+    const textError = generateTextLimitError(input);
+    if (textError) {
+      return NextResponse.json(
+        { ok: false, error: "Text fields exceed the size limits", details: textError },
         { status: 413 },
       );
     }
