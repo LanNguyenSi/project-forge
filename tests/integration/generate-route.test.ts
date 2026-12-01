@@ -67,10 +67,12 @@ vi.mock('@/lib/planforge-output', () => ({
 
 import { getServerSession } from 'next-auth';
 import { resolvePlanforgeOutputPaths } from '@/lib/planforge-output';
+import { runPlanforgeViaHttp } from '@/lib/planforge-client';
 import { POST } from '@/app/api/generate/route';
 
 const mGetSession = vi.mocked(getServerSession);
 const mResolvePaths = vi.mocked(resolvePlanforgeOutputPaths);
+const mRunPlanforge = vi.mocked(runPlanforgeViaHttp);
 
 // Fake task directory created once for the whole suite so the real
 // fs.readdir / fs.readFile calls inside the route find real .md files.
@@ -579,5 +581,85 @@ describe('POST /api/generate: dependsOn parsing - "None.md" filename edge case',
       (body.preview.tasks as Array<{ id: string; dependsOn?: string[] }>).map((t) => [t.id, t])
     );
     expect(byId.get('001')?.dependsOn).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Ownership record: written after the planforge archive is extracted, with an
+// exclusive create, so an archive can neither replace nor pre-seed it.
+// ---------------------------------------------------------------------------
+
+describe('POST /api/generate: ownership record', () => {
+  let savedPlanforgeUrl: string | undefined;
+  let savedPlanforgeToken: string | undefined;
+  const createdDirs: string[] = [];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    savedPlanforgeUrl = process.env.PLANFORGE_URL;
+    savedPlanforgeToken = process.env.PLANFORGE_SERVICE_TOKEN;
+    process.env.PLANFORGE_URL = 'http://planforge:8223';
+    process.env.PLANFORGE_SERVICE_TOKEN = 'svc-token';
+    mResolvePaths.mockResolvedValue({
+      hasIndex: false,
+      indexPath: null,
+      tasksDir: fakeTasksDir,
+      architecturePath: path.join(fakeTasksDir, 'nonexistent-arch.md'),
+      scaffoldkitInputPath: '',
+      planOutputPath: '',
+    });
+  });
+
+  afterEach(async () => {
+    if (savedPlanforgeUrl === undefined) delete process.env.PLANFORGE_URL;
+    else process.env.PLANFORGE_URL = savedPlanforgeUrl;
+    if (savedPlanforgeToken === undefined) delete process.env.PLANFORGE_SERVICE_TOKEN;
+    else process.env.PLANFORGE_SERVICE_TOKEN = savedPlanforgeToken;
+    for (const dir of createdDirs.splice(0)) {
+      await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  it('writes the record after the planforge call, with the session user and the input name', async () => {
+    mGetSession.mockResolvedValue(AUTHED_SESSION as never);
+    let entriesDuringCall: string[] | null = null;
+    mRunPlanforge.mockImplementationOnce((async (opts: { outdir: string }) => {
+      entriesDuringCall = await fs.readdir(opts.outdir);
+      return { scaffoldkit: { exitCode: 0, ran: true } };
+    }) as never);
+
+    const res = await POST(jsonReq('http://test/api/generate', VALID_BODY));
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    const dir = path.join(TEMP_ROOT, body.preview.sessionId as string);
+    createdDirs.push(dir);
+
+    // Not there yet while the archive is being extracted.
+    expect(entriesDuringCall).toEqual([]);
+    const meta = JSON.parse(await fs.readFile(path.join(dir, '.forge-meta.json'), 'utf8'));
+    expect(meta.userId).toBe('user-1');
+    expect(meta.projectName).toBe('my-proj');
+    expect(typeof meta.createdAt).toBe('string');
+  });
+
+  it('answers 500 and removes the session dir when the planforge step leaves a .forge-meta.json behind', async () => {
+    mGetSession.mockResolvedValue(AUTHED_SESSION as never);
+    let sessionDir = '';
+    mRunPlanforge.mockImplementationOnce((async (opts: { outdir: string }) => {
+      sessionDir = opts.outdir;
+      await fs.writeFile(
+        path.join(opts.outdir, '.forge-meta.json'),
+        JSON.stringify({ userId: 'someone-else', projectName: 'x', createdAt: '2999-01-01T00:00:00.000Z' }),
+      );
+      return { scaffoldkit: { exitCode: 0, ran: true } };
+    }) as never);
+
+    const res = await POST(jsonReq('http://test/api/generate', VALID_BODY));
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.error).toMatch(/failed to generate project/i);
+    expect(sessionDir).not.toBe('');
+    await expect(fs.stat(sessionDir)).rejects.toMatchObject({ code: 'ENOENT' });
   });
 });

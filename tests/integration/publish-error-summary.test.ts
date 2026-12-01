@@ -46,6 +46,7 @@ import { getServerSession } from "next-auth";
 import { POST as legacyPublish } from "@/app/api/publish/route";
 import { POST as v1Publish } from "@/app/api/v1/publish/route";
 import { encryptGithubPat } from "@/lib/github-pat";
+import { runCommand } from "@/lib/subprocess";
 
 const mSession = vi.mocked(getServerSession);
 const mFindUnique = vi.mocked(prisma.user.findUnique);
@@ -270,6 +271,46 @@ describe("POST /api/publish (legacy): encrypted githubPat", () => {
     } finally {
       fetchSpy.mockRestore();
       vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("POST /api/publish (legacy): git calls", () => {
+  it("every git call runs with hooks and fsmonitor off, commit and push with --no-verify", async () => {
+    const sessionId = "a1111111-0000-4000-8000-000000000010";
+    await setupSession(sessionId);
+    const repo = {
+      html_url: "https://github.com/u/demo",
+      clone_url: "https://github.com/u/demo.git",
+      default_branch: "main",
+    };
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(JSON.stringify(repo), { status: 201 }));
+    try {
+      const res = await legacyPublish(legacyReq({ sessionId, projectName: "demo" }));
+      expect(res.status).toBe(200);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+    const calls = vi.mocked(runCommand).mock.calls as unknown as [
+      string,
+      string[],
+      { env?: NodeJS.ProcessEnv },
+    ][];
+    expect(calls.map(([, args]) => args[0])).toEqual([
+      "init", "config", "config", "add", "commit", "remote", "push", "remote",
+    ]);
+    for (const [, args, options] of calls) {
+      expect(options.env).toMatchObject({
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: "core.hooksPath",
+        GIT_CONFIG_VALUE_0: "/dev/null",
+        GIT_CONFIG_KEY_1: "core.fsmonitor",
+        GIT_CONFIG_VALUE_1: "false",
+      });
+      if (args[0] === "commit" || args[0] === "push") expect(args).toContain("--no-verify");
     }
   });
 });

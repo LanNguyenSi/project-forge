@@ -12,7 +12,7 @@ their secrets belong in `.env`.
 
 | Variable | Description |
 |---|---|
-| `NEXTAUTH_SECRET` | Random secret (`openssl rand -hex 32`) |
+| `NEXTAUTH_SECRET` | Random secret (`openssl rand -hex 32`), at least 32 characters: a shorter value makes the production server refuse to serve, and keeps the dev server's GitHub token sweep from starting |
 | `NEXTAUTH_URL` | Public URL (e.g. `https://project-forge.example.com`) |
 | `DATABASE_URL` | SQLite path for local development (`.env.example` ships `file:./db/project-forge.db`). In Docker the container gets `file:/data/project-forge.db`; the `.env` value does not reach it. Use `FORGE_DATABASE_URL` (below) to change the container path. |
 | `PLANFORGE_URL` | URL of the planforge HTTP service. Only local development needs it: uncomment it in `.env` (`http://localhost:8223`, as `.env.example` ships it). `docker-compose.yml` sets the container's value itself (`${FORGE_PLANFORGE_URL:-http://planforge:8223}`, below), so this `.env` value does not reach the container. |
