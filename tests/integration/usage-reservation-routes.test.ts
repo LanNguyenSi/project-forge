@@ -339,6 +339,33 @@ function expectNamedGitTimeouts() {
   expect(defaults).toEqual(new Array(GIT_COMMANDS_AT_DEFAULT_TIMEOUT).fill(GIT_COMMAND_TIMEOUT_MS));
 }
 
+/**
+ * Every git call of a publish carries the hardened env (hooks and fsmonitor
+ * off at command scope) and `commit` and `push` skip the verifying hooks. The
+ * flags come after the subcommand, so `args[0]` stays the subcommand.
+ */
+function expectHardenedGit() {
+  const calls = vi.mocked(runCommand).mock.calls as unknown as [
+    string,
+    string[],
+    { env?: NodeJS.ProcessEnv },
+  ][];
+  expect(calls.length).toBeGreaterThan(0);
+  for (const [, args, options] of calls) {
+    expect(options.env).toMatchObject({
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "core.hooksPath",
+      GIT_CONFIG_VALUE_0: "/dev/null",
+      GIT_CONFIG_KEY_1: "core.fsmonitor",
+      GIT_CONFIG_VALUE_1: "false",
+    });
+    if (args[0] === "commit" || args[0] === "push") expect(args).toContain("--no-verify");
+  }
+  expect(calls.filter(([, args]) => args[0] === "commit")).toHaveLength(1);
+  expect(calls.filter(([, args]) => args[0] === "push")).toHaveLength(1);
+}
+
 describe("timeout bounds on the git calls and the planforge call", () => {
   const createBody = { projectName: "demo", summary: "A demo project" };
 
@@ -355,6 +382,21 @@ describe("timeout bounds on the git calls and the planforge call", () => {
     const res = await publishPOST(post("http://test/api/v1/publish", { sessionId: SESSION_ID }));
     expect(res.status).toBe(200);
     expectNamedGitTimeouts();
+  });
+
+  it("POST /api/v1/projects: every git call runs with hooks and fsmonitor off, commit and push with --no-verify", async () => {
+    stubGithub(201, githubOk);
+    const res = await projectsPOST(post("http://test/api/v1/projects", createBody));
+    expect(res.status).toBe(200);
+    expectHardenedGit();
+  });
+
+  it("POST /api/v1/publish: every git call runs with hooks and fsmonitor off, commit and push with --no-verify", async () => {
+    await session();
+    stubGithub(201, githubOk);
+    const res = await publishPOST(post("http://test/api/v1/publish", { sessionId: SESSION_ID }));
+    expect(res.status).toBe(200);
+    expectHardenedGit();
   });
 
   it("POST /api/v1/projects: the planforge call gets timeoutMs: GENERATION_TIMEOUT_MS", async () => {

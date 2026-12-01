@@ -87,6 +87,7 @@ project-forge/
 │   ├── scaffold-attachments.ts   # Writes uploaded attachments into the scaffold (docs/context/)
 │   ├── github.ts                 # Minimal GitHub /user helper for the registration broker
 │   ├── publish-error.ts          # User-facing summaries of publish failures
+│   ├── publish-git.ts            # Hardened git environment for the publish routes (no hooks, no fsmonitor)
 │   ├── subprocess.ts             # Child-process runner with timeout
 │   ├── v1-shared.ts              # Public v1 session helpers (generate/preview/publish, 1h TTL)
 │   ├── limits.ts                 # Request-size caps shared by the API routes and the form

@@ -22,6 +22,7 @@ import { internalErrorDetails, UserFacingError } from "@/lib/server-error";
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { GENERATE_MAX_BODY_BYTES, MIDDLEWARE_BODY_CLONE_LIMIT_BYTES, generateTextLimitError } from "@/lib/limits";
 import { readGithubPat } from "@/lib/github-pat";
+import { publishGitEnv } from "@/lib/publish-git";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 
@@ -336,7 +337,7 @@ async function createAndPushRepo(
 
   // Initialize git and push
   const git = (args: string[], timeoutMs = GIT_COMMAND_TIMEOUT_MS) =>
-    runCommand("git", args, { cwd: projectDir, timeoutMs });
+    runCommand("git", args, { cwd: projectDir, timeoutMs, env: publishGitEnv() });
 
   await git(["init"]);
   await excludePlanforgeArtifactsFromPublish(projectDir);
@@ -344,10 +345,10 @@ async function createAndPushRepo(
   await git(["config", "user.email", "forge@project-forge.dev"]);
   await git(["config", "user.name", "project-forge"]);
   await git(["add", "."]);
-  await git(["commit", "-m", "Initial commit via project-forge"]);
+  await git(["commit", "--no-verify", "-m", "Initial commit via project-forge"]);
   await git(["branch", "-M", "main"]);
   await git(["remote", "add", "origin", pushUrl]);
-  await git(["push", "-u", "origin", "main"], GIT_PUSH_TIMEOUT_MS);
+  await git(["push", "--no-verify", "-u", "origin", "main"], GIT_PUSH_TIMEOUT_MS);
 
   return repoUrl;
 }

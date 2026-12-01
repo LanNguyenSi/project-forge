@@ -83,18 +83,6 @@ export async function POST(req: NextRequest) {
     const tempDir = path.join(TEMP_ROOT, sessionId);
     await fs.mkdir(tempDir, { recursive: true });
 
-    // Record ownership so app/api/publish/route.ts can bind the session
-    // dir to its creator (IDOR guard). Matches the v1 generate route's
-    // .forge-meta.json shape, scoped by NextAuth session.user.id.
-    await fs.writeFile(
-      path.join(tempDir, '.forge-meta.json'),
-      JSON.stringify({
-        userId: session.user.id,
-        projectName: input.projectName,
-        createdAt: new Date().toISOString(),
-      })
-    );
-
     // Attachments are a service-layer concern in planforge's contract —
     // they ride alongside `input` in the POST body, not inside it. Peel
     // them off the ProjectInput so the rest of the planforge-side shape
@@ -138,6 +126,24 @@ export async function POST(req: NextRequest) {
       outdir: tempDir,
       timeoutMs: GENERATION_TIMEOUT_MS,
     });
+
+    // Record ownership so app/api/publish/route.ts can bind the session
+    // dir to its creator (IDOR guard). Matches the v1 generate route's
+    // .forge-meta.json shape, scoped by NextAuth session.user.id.
+    // Written only after the archive is extracted: the extraction refuses a
+    // root-level .forge-meta.json or .forge-published, which it could not do
+    // if forge's own record were already in the dir, and flag "wx" makes a
+    // file that is somehow there fail the request instead of being replaced.
+    await fs.writeFile(
+      path.join(tempDir, '.forge-meta.json'),
+      JSON.stringify({
+        userId: session.user.id,
+        projectName: input.projectName,
+        createdAt: new Date().toISOString(),
+      }),
+      { flag: 'wx' }
+    );
+
     // Fail loud if scaffoldkit didn't run — without this the preview
     // would silently render a planning-only structure to the user.
     assertScaffoldkitRan(planforgeResult);
