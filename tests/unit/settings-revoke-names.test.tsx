@@ -126,6 +126,7 @@ describe("settings page Copy token button", () => {
     // the negative margins keep the 44 px box from widening the token line
     expect(classes).toContain("-my-2.5");
     expect(classes).toContain("-mr-2.5");
+    expect(classes).toContain("focus-visible:outline-2");
     expect(copy.getAttribute("aria-label")).toBe("Copy to clipboard");
   });
 });
