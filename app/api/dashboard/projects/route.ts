@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { isStaleSession } from "@/lib/session-cutoff";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -50,4 +51,66 @@ export async function GET(req: NextRequest) {
     })),
     total,
   });
+}
+
+/**
+ * Soft-delete one of the signed-in user's own live entries (DF-1 in
+ * specs/dashboard-projects-remove-sync/spec.md): the same removal as
+ * DELETE /api/v1/projects (404 unknown or foreign id, 409 already removed,
+ * deletedAt set) but session-authed, with the stale-session cutoff
+ * checked before the id is looked up. The row and its repoUrl are kept, so
+ * the entry keeps counting toward the daily publish limit (reserveUsage).
+ * No GitHub call: a removal by the user's own choice needs no recheck.
+ */
+export async function DELETE(req: NextRequest) {
+  const session = await getServerSession(authOptions);
+
+  if (!session?.user?.id) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  // A session issued before the user's sessions cutoff is refused before
+  // anything of the caller's entries is read (isStaleSession in
+  // lib/session-cutoff.ts); a session whose user row is gone is refused too.
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { id: true, sessionsValidAfter: true },
+  });
+
+  if (!user || isStaleSession(session.authAt, user.sessionsValidAfter)) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
+
+  const id = req.nextUrl.searchParams.get("id");
+  if (!id) {
+    return NextResponse.json({ ok: false, error: "Missing id parameter" }, { status: 400 });
+  }
+
+  // The owner rides in the lookup, so another user's id answers like an
+  // unknown one and never reveals whose row it is.
+  const entry = await prisma.usageLog.findFirst({
+    where: { id, userId: session.user.id },
+  });
+
+  if (!entry) {
+    return NextResponse.json({ ok: false, error: "Project not found" }, { status: 404 });
+  }
+
+  if (entry.deletedAt) {
+    return NextResponse.json({ ok: false, error: "Already deleted" }, { status: 409 });
+  }
+
+  // Owner and live state ride in the write too, so a removal that committed
+  // after the read above cannot be soft-deleted a second time by this
+  // request, and a row that changed hands is never written.
+  const updated = await prisma.usageLog.updateMany({
+    where: { id, userId: session.user.id, deletedAt: null },
+    data: { deletedAt: new Date() },
+  });
+
+  if (updated.count !== 1) {
+    return NextResponse.json({ ok: false, error: "Already deleted" }, { status: 409 });
+  }
+
+  return NextResponse.json({ ok: true });
 }

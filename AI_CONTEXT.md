@@ -88,6 +88,7 @@ project-forge/
 │   ├── runtime-signals.ts        # Shared "real source emitted?" scaffold detection
 │   ├── scaffold-attachments.ts   # Writes uploaded attachments into the scaffold (docs/context/)
 │   ├── github.ts                 # Minimal GitHub /user helper for the registration broker
+│   ├── dashboard-project-sync.ts # GitHub side of the dashboard project sync (token check, repo lookup, budgeted pool)
 │   ├── publish-error.ts          # User-facing summaries of publish failures
 │   ├── publish-git.ts            # Hardened git environment for the publish routes (no hooks, no fsmonitor)
 │   ├── subprocess.ts             # Child-process runner with timeout
