@@ -25,6 +25,14 @@ function isSafeFilename(name: string): boolean {
   // one flat file into the attachments dir, not recreating a tree.
   if (name.includes("/") || name.includes("\\") || name.includes("\0")) return false;
   if (name === "." || name === "..") return false;
+  // The scaffold is the repository root that publish later `git init`s and
+  // commits, so a `.git` entry under `docs/context/` would make git treat
+  // that directory as a nested repository: plain text leaves the directory
+  // out of the commit, a `gitdir:` text points git elsewhere. Refused in any
+  // ASCII letter case (git itself refuses the name as a path component).
+  // Names that only start with `.git` (`.gitignore`, `.github`, `.gitkeep`)
+  // are ordinary files and stay allowed.
+  if (name.toLowerCase() === ".git") return false;
   return true;
 }
 

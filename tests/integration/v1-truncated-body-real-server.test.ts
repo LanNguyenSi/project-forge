@@ -8,6 +8,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
+import { GENERATE_SUMMARY_MAX_CHARS } from "@/lib/limits";
 
 /**
  * Runs the production build (`next start`) on a loopback port and sends
@@ -138,11 +139,22 @@ afterAll(() => {
   if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
 });
 
-/** JSON object of exactly `size` bytes. */
+/**
+ * JSON object of exactly `size` bytes. The bulk goes into a key the routes
+ * ignore and the text caps never see; the named fields stay inside their
+ * caps, so only the byte checks are in play.
+ */
 function jsonBody(size: number): Buffer {
-  const pre = '{"projectName":"x","summary":"';
+  const pre = '{"projectName":"x","summary":"y","padding":"';
   const suf = '"}';
   return Buffer.from(pre + "a".repeat(size - pre.length - suf.length) + suf);
+}
+
+/** A small body whose summary is one character over its text cap. */
+function overCapTextBody(): Buffer {
+  return Buffer.from(
+    JSON.stringify({ projectName: "x", summary: "a".repeat(GENERATE_SUMMARY_MAX_CHARS + 1) }),
+  );
 }
 
 /** Send `body` with Transfer-Encoding: chunked, `writeSize` bytes per write. */
@@ -186,6 +198,12 @@ describe.skipIf(!BUILT)("chunked /api/v1 bodies against a real `next start`", ()
       // unset planforge URL, projects in a 400 for the missing GitHub PAT.
       expect([400, 500]).toContain(res.status);
       expect(res.text).not.toContain("Unterminated");
+    });
+
+    it("a small body with a text field over its cap answers 413", async () => {
+      const res = await sendChunked(urlPath, overCapTextBody(), 64 * 1024);
+      expect(res.status).toBe(413);
+      expect(res.text).toContain("Text fields exceed the size limits");
     });
 
     it.each([

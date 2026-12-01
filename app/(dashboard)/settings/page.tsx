@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DialogShell } from "@/components/DialogShell";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageShell } from "@/components/ui/PageShell";
@@ -433,10 +433,12 @@ function RevokeTokenModal({
   onCancel: () => void;
 }) {
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const titleId = useId();
 
   return (
     <DialogShell
       title="Revoke API token?"
+      titleId={titleId}
       onClose={onCancel}
       initialFocusRef={cancelButtonRef}
     >
@@ -446,7 +448,9 @@ function RevokeTokenModal({
             <path strokeLinecap="round" strokeLinejoin="round" d="M18.364 5.636L5.636 18.364M5.636 5.636l12.728 12.728" />
           </svg>
         </div>
-        <h2 className="text-xl font-semibold text-forge-mist">Revoke API token?</h2>
+        <h2 id={titleId} className="text-xl font-semibold text-forge-mist">
+          Revoke API token?
+        </h2>
         <p className="text-forge-ash text-sm mt-2">
           <span className="text-forge-mist font-medium">{tokenName}</span> ({tokenPrefix}) will stop
           working immediately.

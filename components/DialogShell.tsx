@@ -9,6 +9,10 @@ import {
 } from "react";
 
 interface DialogShellProps {
+  /**
+   * The dialog's accessible name. It is rendered as a visually hidden heading
+   * unless `titleId` points at a visible heading the caller already renders.
+   */
   title: string;
   children: ReactNode;
   onClose: () => void;
@@ -22,6 +26,13 @@ interface DialogShellProps {
   variant?: "center" | "drawer";
   /** id of the dialog element, for an opener's aria-controls. */
   id?: string;
+  /**
+   * id of the element that names the dialog, for a caller that renders its own
+   * visible heading: the dialog is labelled by that id and no hidden heading is
+   * added, so the title is not announced twice. Without it the shell renders a
+   * visually hidden h2 with `title` and labels the dialog by it.
+   */
+  titleId?: string;
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -40,8 +51,13 @@ export function DialogShell({
   initialFocusRef,
   variant = "center",
   id,
+  titleId,
 }: DialogShellProps) {
-  const titleId = useId();
+  const fallbackTitleId = useId();
+  const labelId = titleId ?? fallbackTitleId;
+  // A caller that passes titleId names its own visible heading, so the shell
+  // adds no hidden one.
+  const showFallbackTitle = titleId === undefined;
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
@@ -124,7 +140,7 @@ export function DialogShell({
         id={id}
         role="dialog"
         aria-modal="true"
-        aria-labelledby={titleId}
+        aria-labelledby={labelId}
         tabIndex={-1}
         className={
           isDrawer
@@ -133,9 +149,11 @@ export function DialogShell({
         }
         onClick={(e) => e.stopPropagation()}
       >
-        <h2 id={titleId} className="sr-only">
-          {title}
-        </h2>
+        {showFallbackTitle ? (
+          <h2 id={fallbackTitleId} className="sr-only">
+            {title}
+          </h2>
+        ) : null}
         {children}
       </div>
     </div>

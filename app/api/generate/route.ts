@@ -19,7 +19,7 @@ import { writeAttachmentsToScaffold } from '@/lib/scaffold-attachments';
 import { resolveDependsOn, validateProjectName } from '@/lib/v1-shared';
 import { internalErrorDetails } from "@/lib/server-error";
 import { readJsonBody, BodyTooLargeError } from '@/lib/read-json-body';
-import { GENERATE_MAX_BODY_BYTES, attachmentLimitError } from '@/lib/limits';
+import { GENERATE_MAX_BODY_BYTES, attachmentLimitError, generateTextLimitError } from '@/lib/limits';
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? '/tmp/project-forge';
 // End-to-end cap for plan + scaffold + tar + SSE + untar. Server-side
@@ -69,21 +69,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Cap the text fields that reach the paid prompt, before mkdir and
+    // before any AI or planforge call (lib/limits.ts).
+    const textError = generateTextLimitError(input);
+    if (textError) {
+      return NextResponse.json<ErrorResponse>(
+        { ok: false, error: 'Text fields exceed the size limits', details: textError },
+        { status: 413 }
+      );
+    }
+
     sessionId = randomUUID();
     const tempDir = path.join(TEMP_ROOT, sessionId);
     await fs.mkdir(tempDir, { recursive: true });
-
-    // Record ownership so app/api/publish/route.ts can bind the session
-    // dir to its creator (IDOR guard). Matches the v1 generate route's
-    // .forge-meta.json shape, scoped by NextAuth session.user.id.
-    await fs.writeFile(
-      path.join(tempDir, '.forge-meta.json'),
-      JSON.stringify({
-        userId: session.user.id,
-        projectName: input.projectName,
-        createdAt: new Date().toISOString(),
-      })
-    );
 
     // Attachments are a service-layer concern in planforge's contract —
     // they ride alongside `input` in the POST body, not inside it. Peel
@@ -93,7 +91,16 @@ export async function POST(req: NextRequest) {
     // visibility on uploaded arc42/RFC/charter content — without that,
     // v0.1c attachments never reached the LLM (only the heuristic CLI).
     // Back-compat: absent/empty → pipeline sees the pre-v0.1 shape.
-    const { attachments, ...planforgeInputSource } = input;
+    // Only the known intake fields are forwarded: an unknown body key
+    // never reaches the prompt.
+    const { attachments } = input;
+    const planforgeInputSource: ProjectInput = {
+      projectName: input.projectName,
+      summary: input.summary,
+      features: input.features,
+      constraints: input.constraints,
+      targetUsers: input.targetUsers,
+    };
     // Plan + scaffold via the planforge HTTP service. The response tarball
     // contains both planning artifacts and the scaffolded project tree;
     // they're extracted directly into tempDir so downstream code reads
@@ -119,6 +126,24 @@ export async function POST(req: NextRequest) {
       outdir: tempDir,
       timeoutMs: GENERATION_TIMEOUT_MS,
     });
+
+    // Record ownership so app/api/publish/route.ts can bind the session
+    // dir to its creator (IDOR guard). Matches the v1 generate route's
+    // .forge-meta.json shape, scoped by NextAuth session.user.id.
+    // Written only after the archive is extracted: the extraction refuses a
+    // root-level .forge-meta.json or .forge-published, which it could not do
+    // if forge's own record were already in the dir, and flag "wx" makes a
+    // file that is somehow there fail the request instead of being replaced.
+    await fs.writeFile(
+      path.join(tempDir, '.forge-meta.json'),
+      JSON.stringify({
+        userId: session.user.id,
+        projectName: input.projectName,
+        createdAt: new Date().toISOString(),
+      }),
+      { flag: 'wx' }
+    );
+
     // Fail loud if scaffoldkit didn't run — without this the preview
     // would silently render a planning-only structure to the user.
     assertScaffoldkitRan(planforgeResult);

@@ -378,3 +378,124 @@ describe("planforge archive with git metadata", () => {
     expect(await fs.readFile(join(outdir, ".gitignore"), "utf8")).toBe("node_modules\n");
   });
 });
+
+describe("findDisallowedEntry: forge bookkeeping names", () => {
+  const FORGE_KIND = "forge bookkeeping entry";
+
+  it("reports a root .forge-meta.json", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ".forge-meta.json"), "{}");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ".forge-meta.json" });
+  });
+
+  it("reports a root .forge-published", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ".forge-published"), "");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ".forge-published" });
+  });
+
+  it("reports a root .FORGE-META.JSON (ASCII case-insensitive)", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ".FORGE-META.JSON"), "{}");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ".FORGE-META.JSON" });
+  });
+
+  it("reports a root .Forge-Published (ASCII case-insensitive)", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ".Forge-Published"), "");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ".Forge-Published" });
+  });
+
+  it("reports a root .forge-meta.json directory without entering it", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.mkdir(join(root, ".forge-meta.json"));
+    await fs.writeFile(join(root, ".forge-meta.json", "inner.txt"), "x");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ".forge-meta.json" });
+  });
+
+  it("allows .forge-meta.json and .forge-published below the root", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.mkdir(join(root, "sub"));
+    await fs.writeFile(join(root, "sub", ".forge-meta.json"), "{}");
+    await fs.writeFile(join(root, "sub", ".forge-published"), "");
+
+    expect(await findDisallowedEntry(root)).toBeNull();
+  });
+
+  it("allows names that only contain the bookkeeping names", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ".forge-meta.json.bak"), "{}");
+    await fs.writeFile(join(root, "x.forge-meta.json"), "{}");
+    await fs.writeFile(join(root, ".forge-published-old"), "");
+
+    expect(await findDisallowedEntry(root)).toBeNull();
+  });
+
+  it("reports a root .forge-meta.json symlink by the name rule, not as a symbolic link (name rule wins over kind)", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.symlink("elsewhere", join(root, ".forge-meta.json"));
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ".forge-meta.json" });
+  });
+
+  it("keeps the sorted walk order: an earlier symlink is reported before a later root bookkeeping name", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.symlink("elsewhere", join(root, ".a-link"));
+    await fs.writeFile(join(root, ".forge-meta.json"), "{}");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: "symbolic link", path: ".a-link" });
+  });
+
+  it("reports the root bookkeeping name before a later nested .git entry in sorted order", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ".forge-meta.json"), "{}");
+    await fs.mkdir(join(root, "z", ".git"), { recursive: true });
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ".forge-meta.json" });
+  });
+});
+
+describe("planforge archive with forge bookkeeping names", () => {
+  it("refuses an archive with a root .forge-meta.json and names the kind and the path", async () => {
+    const src = await makeDir("extract-forge-src-");
+    await fs.writeFile(
+      join(src, ".forge-meta.json"),
+      JSON.stringify({ userId: "someone-else", projectName: "x", createdAt: "2999-01-01T00:00:00Z" }),
+    );
+    await fs.writeFile(join(src, "ok.txt"), "ok");
+
+    await expectRefused(src, "forge bookkeeping entry", ".forge-meta.json");
+  });
+
+  it("refuses an archive with a root .forge-published and names the kind and the path", async () => {
+    const src = await makeDir("extract-forge-src-");
+    await fs.writeFile(join(src, ".forge-published"), "");
+    await fs.writeFile(join(src, "ok.txt"), "ok");
+
+    await expectRefused(src, "forge bookkeeping entry", ".forge-published");
+  });
+
+  it("extracts an archive whose only bookkeeping-like names are nested", async () => {
+    const src = await makeDir("extract-forge-src-");
+    await fs.mkdir(join(src, "docs"));
+    await fs.writeFile(join(src, "docs", ".forge-meta.json"), "{}");
+    await fs.writeFile(join(src, "plan.md"), "# plan\n");
+
+    const { outdir } = await runWith(src);
+    expect(await fs.readFile(join(outdir, "docs", ".forge-meta.json"), "utf8")).toBe("{}");
+    expect(await fs.readFile(join(outdir, "plan.md"), "utf8")).toBe("# plan\n");
+  });
+
+  it("extracts a plain archive normally into a dir that holds no bookkeeping files", async () => {
+    const src = await makeDir("extract-forge-src-");
+    await fs.writeFile(join(src, "plan.md"), "# plan\n");
+
+    const { outdir } = await runWith(src);
+    expect(await fs.readFile(join(outdir, "plan.md"), "utf8")).toBe("# plan\n");
+  });
+});

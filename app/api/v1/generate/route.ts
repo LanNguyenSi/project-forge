@@ -13,6 +13,7 @@ import {
   GENERATE_MAX_BODY_BYTES,
   MIDDLEWARE_BODY_CLONE_LIMIT_BYTES,
   attachmentLimitError,
+  generateTextLimitError,
 } from "@/lib/limits";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
@@ -71,20 +72,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Cap the text fields that reach the paid prompt, before mkdir and
+    // before any AI or planforge call (lib/limits.ts).
+    const textError = generateTextLimitError(input);
+    if (textError) {
+      return NextResponse.json(
+        { ok: false, error: "Text fields exceed the size limits", details: textError },
+        { status: 413 },
+      );
+    }
+
     sessionId = randomUUID();
     const tempDir = path.join(TEMP_ROOT, sessionId);
     await fs.mkdir(tempDir, { recursive: true });
-
-    // Store metadata for later preview/publish
-    await fs.writeFile(
-      path.join(tempDir, ".forge-meta.json"),
-      JSON.stringify({
-        tokenId: tokenRecord.id,
-        userId: tokenRecord.userId,
-        projectName: input.projectName,
-        createdAt: new Date().toISOString(),
-      }),
-    );
 
     // Step 1: Run planforge
     const { planforgeInput } = await buildPlanforgeInput({
@@ -113,6 +113,23 @@ export async function POST(req: NextRequest) {
       outdir: tempDir,
       timeoutMs: GENERATION_TIMEOUT_MS,
     });
+
+    // Store metadata for later preview/publish. Written only after the
+    // archive is extracted: the extraction refuses a root-level
+    // .forge-meta.json or .forge-published, which it could not do if forge's
+    // own record were already in the dir, and flag "wx" makes a file that is
+    // somehow there fail the request instead of being replaced.
+    await fs.writeFile(
+      path.join(tempDir, ".forge-meta.json"),
+      JSON.stringify({
+        tokenId: tokenRecord.id,
+        userId: tokenRecord.userId,
+        projectName: input.projectName,
+        createdAt: new Date().toISOString(),
+      }),
+      { flag: "wx" },
+    );
+
     // Fail loud if scaffoldkit didn't run or exited nonzero — without this
     // the preview would silently reflect planning-only artifacts.
     assertScaffoldkitRan(planforgeResult);
