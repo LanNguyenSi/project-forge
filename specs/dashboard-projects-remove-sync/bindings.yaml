@@ -1,0 +1,36 @@
+TP-1:
+  status: new
+  selector: tests/integration/dashboard-projects-remove-route.test.ts
+  file: tests/integration/dashboard-projects-remove-route.test.ts
+TP-2:
+  status: new
+  selector: tests/unit/dashboard-projects-card-remove.test.tsx
+  file: tests/unit/dashboard-projects-card-remove.test.tsx
+TP-3:
+  status: new
+  selector: tests/integration/dashboard-projects-sync-route.test.ts
+  file: tests/integration/dashboard-projects-sync-route.test.ts
+TP-4:
+  status: new
+  selector: tests/unit/dashboard-projects-card-sync.test.tsx
+  file: tests/unit/dashboard-projects-card-sync.test.tsx
+TP-5:
+  status: existing
+  selector: tests/integration/dashboard-projects-route.test.ts
+  file: tests/integration/dashboard-projects-route.test.ts
+TP-6:
+  status: existing
+  selector: tests/unit/usage-reservation.test.ts
+  file: tests/unit/usage-reservation.test.ts
+TP-7:
+  status: existing
+  selector: tests/integration/cross-user-isolation.test.ts
+  file: tests/integration/cross-user-isolation.test.ts
+TP-8:
+  status: new
+  selector: tests/integration/dashboard-projects-sync-apply-route.test.ts
+  file: tests/integration/dashboard-projects-sync-apply-route.test.ts
+TP-9:
+  status: new
+  selector: tests/unit/dashboard-projects-card-sync-states.test.tsx
+  file: tests/unit/dashboard-projects-card-sync-states.test.tsx

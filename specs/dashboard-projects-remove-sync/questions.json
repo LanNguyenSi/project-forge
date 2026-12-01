@@ -1,0 +1,276 @@
+{
+  "questions": [
+    {
+      "id": "QN-1",
+      "target": "AC-9",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "Which entries does a sync check against GitHub, and is the number of GitHub lookups per sync bounded?",
+      "options": [
+        {
+          "label": "all-active",
+          "consequence": "every non-deleted entry of the user is looked up, one GitHub call each, however many there are"
+        },
+        {
+          "label": "card-listed",
+          "consequence": "only the entries the card shows (at most 20 of total) are looked up; entries beyond them are never checked by a sync"
+        },
+        {
+          "label": "all-capped",
+          "consequence": "all non-deleted entries up to a fixed number of lookups per sync (named in the answer); the rest are reported as not checked"
+        }
+      ],
+      "evidence": "L12 says 'check the listed repositories'; the card lists at most 20 rows of total (app/api/dashboard/projects/route.ts, DEFAULT_LIMIT 20) while a user can have more entries, and each lookup is one GitHub API call against the user's rate limit."
+    },
+    {
+      "id": "QN-2",
+      "target": "AC-12",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "For a repository GitHub redirects to another full name, when is the entry's link updated, and is a change of owner (transfer) handled like a rename?",
+      "options": [
+        {
+          "label": "auto-all",
+          "consequence": "the sync check itself writes the new html_url into repoUrl for renames and transfers alike, without a confirmation"
+        },
+        {
+          "label": "auto-rename-confirm-transfer",
+          "consequence": "a same-owner rename is updated during the check; an owner change is shown with the not-found list and updated only after the user confirms"
+        },
+        {
+          "label": "confirm-all",
+          "consequence": "every link change is shown in the sync confirmation and written only after the user confirms"
+        }
+      ],
+      "evidence": "L17 asks to update the link of a renamed repository instead of removing it but does not say whether the confirmation of L16 applies to it; GitHub's redirect looks the same to the client for a rename and a transfer to another owner (discovery.md, facts about GitHub). Keeping repoUrl non-null keeps the row counted by reserveUsage (lib/db.ts)."
+    },
+    {
+      "id": "QN-3",
+      "target": "AC-13",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "What happens to entries whose lookup answers neither 200 nor 404 (403, 429, 5xx, timeout, network error) and to entries whose repoUrl is not a github.com repository URL?",
+      "options": [
+        {
+          "label": "continue-report",
+          "consequence": "the sync goes on with the other entries and the card lists these entries as 'could not be checked'"
+        },
+        {
+          "label": "continue-silent",
+          "consequence": "the sync goes on and these entries are left out of the result without a note"
+        },
+        {
+          "label": "abort",
+          "consequence": "the first such result ends the sync with an error on the card and no not-found list is shown"
+        }
+      ],
+      "evidence": "L13 removes only entries whose repository no longer exists, which such a result does not show (AC-13); the request says nothing about how they are reported. Whether every stored repoUrl is a github.com URL was not checked against data (discovery.md, could not be determined)."
+    },
+    {
+      "id": "QN-4",
+      "target": "AC-7",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "What does the card show when the token check before a sync fails?",
+      "options": [
+        {
+          "label": "one-error",
+          "consequence": "one error message for every failure, no not-found list"
+        },
+        {
+          "label": "distinguish",
+          "consequence": "a rejected token shows a hint to reconnect GitHub in /settings; an unreachable GitHub shows a 'try again later' message; neither shows a not-found list"
+        }
+      ],
+      "evidence": "L15 asks to check first that the token is valid; lib/github.ts already tells a rejected token (GitHubAuthError) from an unreachable GitHub (GitHubUnreachableError), and the settings page manages the stored token (app/api/dashboard/pat/route.ts)."
+    },
+    {
+      "id": "QN-5",
+      "target": "AC-8",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "What does a user without a stored GitHub token see of the sync on the card?",
+      "options": [
+        {
+          "label": "hidden",
+          "consequence": "the card shows no sync control at all"
+        },
+        {
+          "label": "disabled-hint",
+          "consequence": "the sync control is shown disabled with a hint to connect GitHub in /settings"
+        }
+      ],
+      "evidence": "L17 and L18 say users without a stored token do not get the sync; both options satisfy that. The dashboard page already knows the state from githubPatConnected (app/api/dashboard/route.ts)."
+    },
+    {
+      "id": "QN-6",
+      "target": "AC-4",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "Do the new removal and sync routes refuse a session issued before the user's sessions cutoff (isStaleSession), answering 401?",
+      "options": [
+        {
+          "label": "both",
+          "consequence": "a stale session can neither remove an entry nor run a sync"
+        },
+        {
+          "label": "sync-only",
+          "consequence": "only the sync, which uses the stored GitHub token, refuses a stale session, like app/api/dashboard/pat/route.ts; the per-entry removal accepts it like DELETE /api/dashboard/tokens/[id]"
+        },
+        {
+          "label": "neither",
+          "consequence": "both routes accept any session NextAuth accepts, like the projects GET today"
+        }
+      ],
+      "evidence": "The repository is split: app/api/dashboard/pat/route.ts and app/api/dashboard/tokens/route.ts apply isStaleSession (lib/session-cutoff.ts), app/api/dashboard/tokens/[id]/route.ts and app/api/dashboard/projects/route.ts do not."
+    },
+    {
+      "id": "QN-7",
+      "target": "AC-11",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "After the user confirms the not-found list, is each entry removed as confirmed, or is its repository looked up on GitHub again first?",
+      "options": [
+        {
+          "label": "no-recheck",
+          "consequence": "the confirmed entries are removed through the per-entry removal (DF-1) without another GitHub call"
+        },
+        {
+          "label": "recheck",
+          "consequence": "the server looks each confirmed entry up again and removes only those still answering 404; an entry found again stays and is reported"
+        }
+      ],
+      "evidence": "L16 says to remove the not-found entries only after a confirmation and does not say whether the check result may be stale by then; a recheck needs a server step beyond DF-1 and one more GitHub call per entry."
+    },
+    {
+      "id": "QN-8",
+      "target": "AC-2",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "After a successful removal or sync apply, does the card load its list again from GET /api/dashboard/projects, or update its rows and total locally?",
+      "options": [
+        {
+          "label": "refetch",
+          "consequence": "the card loads the list again: the next entries not shown so far move up, total and the 'N more projects not shown' line come from the server, and the empty state appears only when no entry is left"
+        },
+        {
+          "label": "local",
+          "consequence": "the card drops the removed rows and lowers total by the number removed, with no new request; no further entry moves up, so after the last listed entry is gone while more exist the card shows no rows and the 'N more projects not shown' line instead of the empty state"
+        }
+      ],
+      "evidence": "components/dashboard/ProjectsCard.tsx fetches the list once on mount and renders 'N more projects not shown' as total minus the listed rows; the request (L9, L10) asks for removal from the card but not how the card refreshes. Cold read round 1 found the first-pass AC-2 contradictory under either model."
+    },
+    {
+      "id": "QN-9",
+      "target": "AC-12",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "When a lookup answers 200 with a full_name that differs from the entry's repoUrl only in letter case, is that a link change?",
+      "options": [
+        {
+          "label": "case-insensitive",
+          "consequence": "no link change: the entry is found, nothing is listed and the stored link keeps its old case"
+        },
+        {
+          "label": "case-sensitive",
+          "consequence": "a link change like any rename: listed in the sync confirmation and written with GitHub's html_url after the user confirms"
+        }
+      ],
+      "evidence": "GitHub serves a repository under a differently cased owner or name with 200 and its canonical full_name; L17 asks to update the link of a renamed repository but does not say whether a case-only rename counts. Raised by cold read round 1."
+    },
+    {
+      "id": "QN-10",
+      "target": "DF-8",
+      "class": "blind-spot",
+      "blocking": true,
+      "question": "How long can one sync step (the check or the apply) run at most, given up to 101 GitHub calls of up to 5 seconds each under DF-8?",
+      "options": [
+        {
+          "label": "parallel-budget",
+          "consequence": "at most 5 GitHub calls in flight at once and a total budget of 60 s per sync step, the token check included; entries not looked up within the budget go to the unchecked list"
+        },
+        {
+          "label": "sequential-budget",
+          "consequence": "one GitHub call at a time and a total budget of 60 s per sync step, the token check included; entries not looked up within the budget go to the unchecked list"
+        },
+        {
+          "label": "no-budget",
+          "consequence": "only the 5 s bound per call of DF-8; a sync step can take about 8 minutes in the worst case"
+        }
+      ],
+      "evidence": "DF-8 bounds each request at 5 s (GITHUB_USER_TIMEOUT_MS in lib/github.ts) and AC-14 allows up to 100 repository lookups plus the token check, so a sequential worst case is 101 x 5 s; neither the request nor the answers to QN-1..QN-9 set a total time."
+    }
+  ],
+  "answers": [
+    {
+      "question": "QN-1",
+      "answer": "all-capped: all non-deleted entries of the user, at most 100 GitHub lookups per sync; entries beyond the cap are reported as not checked",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:29:50Z"
+    },
+    {
+      "question": "QN-2",
+      "answer": "confirm-all: every link change (rename and transfer alike) is shown in the sync confirmation and written only after the user confirms",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:29:51Z"
+    },
+    {
+      "question": "QN-3",
+      "answer": "continue-report: the sync goes on; such entries are listed on the card as could not be checked and are never removed",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:29:51Z"
+    },
+    {
+      "question": "QN-4",
+      "answer": "distinguish: a rejected token shows a hint to reconnect GitHub in /settings; an unreachable GitHub shows a try-again-later message; neither shows a not-found list",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:29:51Z"
+    },
+    {
+      "question": "QN-5",
+      "answer": "disabled-hint: the sync control is shown disabled with a hint to connect GitHub in /settings",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:29:51Z"
+    },
+    {
+      "question": "QN-6",
+      "answer": "both: the removal route and the sync route refuse a stale session (isStaleSession) with 401",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:29:51Z"
+    },
+    {
+      "question": "QN-7",
+      "answer": "recheck: the server looks each confirmed entry up again and removes only those still answering 404; an entry found again stays and is reported",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:29:51Z"
+    },
+    {
+      "question": "QN-8",
+      "answer": "refetch: after a removal or a sync apply the card reloads GET /api/dashboard/projects; list, the not-shown count and the empty state follow the server",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:39:00Z"
+    },
+    {
+      "question": "QN-9",
+      "answer": "case-insensitive: a full_name that differs from the stored repoUrl only in letter case is not a link change; the entry counts as unchanged",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:39:00Z"
+    },
+    {
+      "question": "QN-10",
+      "answer": "parallel-budget: at most 5 GitHub calls in flight at once, a total budget of 60 s per sync step with the token check included; entries not looked up within the budget go to the unchecked list",
+      "channel": "chat",
+      "author": "LanNguyenSi",
+      "time": "2026-12-01T15:39:26Z"
+    }
+  ]
+}
