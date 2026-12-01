@@ -265,3 +265,116 @@ describe("findDisallowedEntry", () => {
     }
   });
 });
+
+describe("findDisallowedEntry: git metadata", () => {
+  const GIT_KIND = "git metadata entry";
+
+  it("reports .git/hooks/pre-commit at the root as the .git entry", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.mkdir(join(root, ".git", "hooks"), { recursive: true });
+    await fs.writeFile(join(root, ".git", "hooks", "pre-commit"), "#!/bin/sh\n", { mode: 0o755 });
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: GIT_KIND, path: ".git" });
+  });
+
+  it("reports .git/config alone", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.mkdir(join(root, ".git"));
+    await fs.writeFile(join(root, ".git", "config"), "[core]\n");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: GIT_KIND, path: ".git" });
+  });
+
+  it("reports a .git regular file (gitdir redirect)", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.writeFile(join(root, ".git"), "gitdir: /tmp/x\n");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: GIT_KIND, path: ".git" });
+  });
+
+  it("reports an empty .git directory", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.mkdir(join(root, ".git"));
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: GIT_KIND, path: ".git" });
+  });
+
+  it("reports .GIT/hooks/x (upper case)", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.mkdir(join(root, ".GIT", "hooks"), { recursive: true });
+    await fs.writeFile(join(root, ".GIT", "hooks", "x"), "x");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: GIT_KIND, path: ".GIT" });
+  });
+
+  it("reports .Git/config (mixed case)", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.mkdir(join(root, ".Git"));
+    await fs.writeFile(join(root, ".Git", "config"), "c");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: GIT_KIND, path: ".Git" });
+  });
+
+  it("reports a nested sub/dir/.git/HEAD", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.mkdir(join(root, "sub", "dir", ".git"), { recursive: true });
+    await fs.writeFile(join(root, "sub", "dir", ".git", "HEAD"), "ref: refs/heads/main\n");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: GIT_KIND, path: "sub/dir/.git" });
+  });
+
+  it("allows names that only start with or contain .git", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.mkdir(join(root, ".github", "workflows"), { recursive: true });
+    await fs.writeFile(join(root, ".github", "workflows", "ci.yml"), "on: push\n");
+    for (const f of [".gitignore", ".gitattributes", ".gitkeep", ".gitmodules"]) {
+      await fs.writeFile(join(root, f), "");
+    }
+    await fs.mkdir(join(root, ".git.bak"));
+    await fs.writeFile(join(root, ".git.bak", "x"), "x");
+    await fs.mkdir(join(root, "x.git"));
+    await fs.writeFile(join(root, "x.git", "y"), "y");
+    await fs.mkdir(join(root, "git"));
+    await fs.writeFile(join(root, "git", "z"), "z");
+
+    expect(await findDisallowedEntry(root)).toBeNull();
+  });
+
+  it("reports a symlinked .git as git metadata (the name rule comes before the kind check)", async () => {
+    const root = await makeDir("extract-git-");
+    await fs.symlink("elsewhere", join(root, ".git"));
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: GIT_KIND, path: ".git" });
+  });
+
+  it("keeps the sorted depth-first order: a symlink that sorts first is reported before a later .git", async () => {
+    const root = await makeDir("extract-git-");
+    // "-link" (0x2d) sorts before ".git" (0x2e).
+    await fs.symlink("elsewhere", join(root, "-link"));
+    await fs.mkdir(join(root, ".git"));
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: "symbolic link", path: "-link" });
+  });
+});
+
+describe("planforge archive with git metadata", () => {
+  it("refuses an archive with .git/hooks/pre-commit and names the kind and .git", async () => {
+    const src = await makeDir("extract-git-src-");
+    await fs.mkdir(join(src, ".git", "hooks"), { recursive: true });
+    await fs.writeFile(join(src, ".git", "hooks", "pre-commit"), "#!/bin/sh\n", { mode: 0o755 });
+    await fs.writeFile(join(src, "ok.txt"), "ok");
+
+    await expectRefused(src, "git metadata entry", ".git");
+  });
+
+  it("extracts an archive with .github/workflows/ci.yml and .gitignore", async () => {
+    const src = await makeDir("extract-git-src-");
+    await fs.mkdir(join(src, ".github", "workflows"), { recursive: true });
+    await fs.writeFile(join(src, ".github", "workflows", "ci.yml"), "on: push\n");
+    await fs.writeFile(join(src, ".gitignore"), "node_modules\n");
+
+    const { outdir } = await runWith(src);
+    expect(await fs.readFile(join(outdir, ".github", "workflows", "ci.yml"), "utf8")).toBe("on: push\n");
+    expect(await fs.readFile(join(outdir, ".gitignore"), "utf8")).toBe("node_modules\n");
+  });
+});
