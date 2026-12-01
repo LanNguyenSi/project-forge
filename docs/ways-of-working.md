@@ -66,6 +66,10 @@ These rules govern the HTTP surface. All contributors must follow them.
   relies on the proxy. The shared fallback counter (same cap) applies only
   when the last entry is not an IP address. Counters are in
   process memory and reset on restart.
+- `POST /api/auth/register-from-project-pilot` (the identity broker) has its own
+  budget in the same module: 60 attempts per hour per client address, taken
+  after the cheap 400 checks and before the GitHub call (429 `rate_limited`).
+  Calls from the broker's server share one address, so they share the budget.
 
 ## Components and Styling
 

@@ -256,6 +256,12 @@ registrations included, and the count is taken before the database lookup and
 bcrypt, so a caller over the limit costs neither. Counters are in process
 memory, per process, reset on restart.
 
+Identity-broker registrations (`POST /api/auth/register-from-project-pilot`) have
+their own budget in the same module: 60 per hour per client address, taken
+after the cheap 400 checks and before the GitHub verification call, answered
+with 429 `rate_limited`. Every call from project-pilot's server shares one
+address and thus one budget.
+
 ### 7. Secret handling
 
 Users' GitHub tokens are encrypted at rest by `lib/github-pat.ts`: AES-256-GCM

@@ -319,3 +319,23 @@ describe("secret scrubbing (shared lib/scrub-secrets)", () => {
     expect(blob).not.toContain("11XYZ0_QRS");
   });
 });
+
+describe("known case: GitHub call timed out", () => {
+  const inputs = [
+    "The operation was aborted due to timeout",
+    "TimeoutError: The operation was aborted due to timeout",
+  ];
+  for (const input of inputs) {
+    it(`maps ${JSON.stringify(input.slice(0, 48))} to the timeout sentence`, () => {
+      expect(summarizePublishError(input)).toBe(
+        "GitHub did not answer in time. Publish again in a few minutes.",
+      );
+    });
+  }
+
+  it("the network case wins over the timeout case in a combined message", () => {
+    const combined =
+      "git exited with code 128\nStderr: Could not resolve host: github.com\nThe operation was aborted due to timeout";
+    expect(summarizePublishError(combined)).toMatch(/could not reach GitHub \(network failure\)/i);
+  });
+});

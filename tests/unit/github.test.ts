@@ -1,5 +1,10 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { fetchGitHubUser, GitHubAuthError, GitHubUnreachableError } from "@/lib/github";
+import {
+  fetchGitHubUser,
+  GITHUB_USER_TIMEOUT_MS,
+  GitHubAuthError,
+  GitHubUnreachableError,
+} from "@/lib/github";
 
 /**
  * Unit tests for lib/github.ts fetchGitHubUser — asserts the error
@@ -103,5 +108,68 @@ describe("fetchGitHubUser", () => {
         }),
       })
     );
+  });
+});
+
+describe("fetchGitHubUser timeout", () => {
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    fetchSpy = vi.spyOn(globalThis, "fetch");
+  });
+
+  afterEach(() => {
+    fetchSpy.mockRestore();
+  });
+
+  it("pins the bound at 5 seconds", () => {
+    expect(GITHUB_USER_TIMEOUT_MS).toBe(5_000);
+  });
+
+  it("passes an AbortSignal to fetch", async () => {
+    fetchSpy.mockResolvedValue(jsonResponse(200, { id: 1, login: "a" }));
+    await fetchGitHubUser("tok");
+    const init = fetchSpy.mock.calls[0][1] as RequestInit;
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("a fetch rejecting with a timeout error becomes GitHubUnreachableError", async () => {
+    fetchSpy.mockRejectedValue(
+      new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    );
+    const p = fetchGitHubUser("tok");
+    await expect(p).rejects.toBeInstanceOf(GitHubUnreachableError);
+    await expect(p).rejects.toThrow(/aborted due to timeout/);
+  });
+
+  it("a never-answering fetch settles when the bounded signal fires, and the bound is GITHUB_USER_TIMEOUT_MS", async () => {
+    // AbortSignal.timeout runs on a runtime timer that fake timers do not
+    // drive, so the bound is read from the call and fired through a controller.
+    const controller = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    try {
+      fetchSpy.mockImplementation(
+        (_url: unknown, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+          }),
+      );
+      let settled = false;
+      const p = fetchGitHubUser("tok").then(
+        () => "ok",
+        (e: unknown) => {
+          settled = true;
+          return e;
+        },
+      );
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      expect(timeoutSpy).toHaveBeenCalledWith(GITHUB_USER_TIMEOUT_MS);
+      controller.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError"));
+      expect(await p).toBeInstanceOf(GitHubUnreachableError);
+      expect(settled).toBe(true);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
   });
 });

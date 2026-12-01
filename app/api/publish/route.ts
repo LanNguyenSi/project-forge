@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { prisma } from "@/lib/db";
+import { prisma, GITHUB_REPO_CREATE_TIMEOUT_MS } from "@/lib/db";
 import { isStaleSession } from "@/lib/session-cutoff";
 import { readGithubPat } from "@/lib/github-pat";
 import * as fs from "fs/promises";
@@ -102,7 +102,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 1. Create GitHub repo using the user's own token
+    // 1. Create GitHub repo using the user's own token. The signal bounds the
+    // call so the request ends; a timeout is summarized by the catch below.
     const repoRes = await fetch("https://api.github.com/user/repos", {
       method: "POST",
       headers: {
@@ -115,6 +116,7 @@ export async function POST(req: NextRequest) {
         private: false,
         auto_init: false,
       }),
+      signal: AbortSignal.timeout(GITHUB_REPO_CREATE_TIMEOUT_MS),
     });
 
     if (!repoRes.ok) {

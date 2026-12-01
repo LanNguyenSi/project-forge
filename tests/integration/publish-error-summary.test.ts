@@ -387,3 +387,34 @@ describe("POST /api/v1/publish: status codes pinned", () => {
     }
   });
 });
+
+describe("POST /api/publish (legacy): repo-create call is bounded", () => {
+  const TIMEOUT_SENTENCE = "GitHub did not answer in time. Publish again in a few minutes.";
+
+  it("passes an AbortSignal to the repo-create fetch", async () => {
+    const sessionId = "a1111111-0000-4000-8000-0000000000a1";
+    await setupSession(sessionId);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response("{}", { status: 500 }));
+    await legacyPublish(legacyReq({ sessionId, projectName: "demo" }));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("https://api.github.com/user/repos");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("500 with the timeout sentence (not the generic one) and the temp dir removed", async () => {
+    const sessionId = "a1111111-0000-4000-8000-0000000000a2";
+    const dir = await setupSession(sessionId);
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(
+      new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+    );
+    const res = await legacyPublish(legacyReq({ sessionId, projectName: "demo" }));
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.details).toBe(TIMEOUT_SENTENCE);
+    expect(body.details).not.toMatch(GENERIC);
+    await expect(fs.stat(dir)).rejects.toThrow();
+  });
+});

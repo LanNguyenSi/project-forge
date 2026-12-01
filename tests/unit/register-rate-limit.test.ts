@@ -1,11 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  BROKER_REGISTER_MAX_ATTEMPTS,
+  BROKER_REGISTER_WINDOW_MS,
   MAX_TRACKED_REGISTER_KEYS,
   NO_ADDRESS_KEY,
   REGISTER_MAX_ATTEMPTS,
   REGISTER_WINDOW_MS,
+  resetBrokerRegisterLimiter,
   resetRegisterLimiter,
+  takeBrokerRegisterAttempt,
   takeRegisterAttempt,
+  trackedBrokerRegisterKeyCount,
   trackedRegisterKeyCount,
 } from "@/lib/register-rate-limit";
 
@@ -125,6 +130,64 @@ describe("bounded memory", () => {
     expect(takeRegisterAttempt(addr(0), 0)).toBe(false);
     // Once the window ends the used-up entries are pruned and tracking resumes.
     takeRegisterAttempt("9.9.9.9", REGISTER_WINDOW_MS);
+    expect(trackedRegisterKeyCount()).toBe(1);
+  });
+});
+
+describe("broker budget (takeBrokerRegisterAttempt)", () => {
+  beforeEach(() => resetBrokerRegisterLimiter());
+
+  it("pins 60 attempts per hour", () => {
+    expect(BROKER_REGISTER_MAX_ATTEMPTS).toBe(60);
+    expect(BROKER_REGISTER_WINDOW_MS).toBe(3_600_000);
+  });
+
+  it("allows the cap per address, then refuses without counting", () => {
+    for (let i = 0; i < BROKER_REGISTER_MAX_ATTEMPTS; i++) {
+      expect(takeBrokerRegisterAttempt("203.0.113.9", 0)).toBe(true);
+    }
+    expect(takeBrokerRegisterAttempt("203.0.113.9", 0)).toBe(false);
+    expect(takeBrokerRegisterAttempt("203.0.113.9", 0)).toBe(false);
+    expect(trackedBrokerRegisterKeyCount()).toBe(1);
+    expect(takeBrokerRegisterAttempt("203.0.113.10", 0)).toBe(true);
+  });
+
+  it("allows again once the window has ended, and not one ms earlier", () => {
+    for (let i = 0; i < BROKER_REGISTER_MAX_ATTEMPTS; i++) takeBrokerRegisterAttempt("203.0.113.9", 0);
+    expect(takeBrokerRegisterAttempt("203.0.113.9", BROKER_REGISTER_WINDOW_MS - 1)).toBe(false);
+    expect(takeBrokerRegisterAttempt("203.0.113.9", BROKER_REGISTER_WINDOW_MS)).toBe(true);
+  });
+
+  it("counts requests without a usable address on one shared fallback key", () => {
+    for (let i = 0; i < BROKER_REGISTER_MAX_ATTEMPTS; i++) {
+      expect(takeBrokerRegisterAttempt(null, 0)).toBe(true);
+    }
+    expect(takeBrokerRegisterAttempt(null, 0)).toBe(false);
+    expect(trackedBrokerRegisterKeyCount()).toBe(1);
+    expect(takeBrokerRegisterAttempt("203.0.113.9", 0)).toBe(true);
+  });
+
+  it("keeps the map bounded and never evicts an entry at its limit", () => {
+    for (let i = 0; i < MAX_TRACKED_REGISTER_KEYS; i++) {
+      for (let j = 0; j < BROKER_REGISTER_MAX_ATTEMPTS; j++) takeBrokerRegisterAttempt(addr(i), 0);
+    }
+    expect(trackedBrokerRegisterKeyCount()).toBe(MAX_TRACKED_REGISTER_KEYS);
+    expect(takeBrokerRegisterAttempt("9.9.9.9", 0)).toBe(true);
+    expect(trackedBrokerRegisterKeyCount()).toBe(MAX_TRACKED_REGISTER_KEYS);
+    expect(takeBrokerRegisterAttempt(addr(0), 0)).toBe(false);
+  });
+
+  it("is independent of the registration budget in both directions", () => {
+    for (let i = 0; i < REGISTER_MAX_ATTEMPTS; i++) takeRegisterAttempt("203.0.113.9", 0);
+    expect(takeRegisterAttempt("203.0.113.9", 0)).toBe(false);
+    expect(takeBrokerRegisterAttempt("203.0.113.9", 0)).toBe(true);
+    expect(trackedBrokerRegisterKeyCount()).toBe(1);
+
+    resetRegisterLimiter();
+    resetBrokerRegisterLimiter();
+    for (let i = 0; i < BROKER_REGISTER_MAX_ATTEMPTS; i++) takeBrokerRegisterAttempt("203.0.113.9", 0);
+    expect(takeBrokerRegisterAttempt("203.0.113.9", 0)).toBe(false);
+    expect(takeRegisterAttempt("203.0.113.9", 0)).toBe(true);
     expect(trackedRegisterKeyCount()).toBe(1);
   });
 });
