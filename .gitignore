@@ -5,6 +5,8 @@ coverage/
 .env
 .env.local
 *.log
+# spec-gate keeps the binding log of a proposed spec in git
+!specs/*/bindings.log
 .DS_Store
 tsconfig.tsbuildinfo
 prisma/db/

@@ -3,7 +3,7 @@ id: dashboard-projects-remove-sync
 source: source/meta.json
 base_commit: 0c65b64d7b2ece2d940d49a7b1e87ce4e7a13942
 commands_ref: 0c65b64d7b2ece2d940d49a7b1e87ce4e7a13942
-status: draft
+status: proposed
 retired_ids: [DF-2]
 ---
 
