@@ -97,12 +97,11 @@ export default function LandingPage() {
 
           {/* CTAs — heat gradient reserved for primary action only */}
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link
-              href="/login"
-              className="rounded-btn bg-heat px-8 py-3.5 font-display font-medium text-forge-void hover:opacity-90 transition-opacity text-base"
-            >
-              Create a project &rarr;
-            </Link>
+            {/* Plain anchor on purpose: a full document navigation keeps the anonymous
+                /create redirect out of the client router cache, so the login page's
+                router push after sign-in reaches the form instead of the cached
+                redirect (a next/link here stalls the sign-in on "Signing in..."). */}
+            <a href="/create" className="rounded-btn bg-heat px-8 py-3.5 font-display font-medium text-forge-void hover:opacity-90 transition-opacity text-base">Create a project &rarr;</a>
             <Link
               href="/docs"
               className="rounded-btn bg-forge-steel px-8 py-3.5 font-medium text-forge-mist hover:bg-forge-steel/70 transition-colors text-base"

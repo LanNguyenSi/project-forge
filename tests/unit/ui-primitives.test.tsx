@@ -126,6 +126,40 @@ describe("Alert live-region role", () => {
   });
 });
 
+describe("Alert close button target size", () => {
+  const closeClasses = () => {
+    render(
+      <Alert variant="info" onClose={() => {}}>
+        Note
+      </Alert>,
+    );
+    const button = screen.getByRole("button", { name: "Close" });
+    return { button, classes: button.className.split(/\s+/) };
+  };
+
+  it("gives the close button a 44 by 44 px hit box (h-11 w-11)", () => {
+    const { classes } = closeClasses();
+    expect(classes).toContain("h-11");
+    expect(classes).toContain("w-11");
+  });
+
+  it("keeps the close button's accessible name", () => {
+    const { button } = closeClasses();
+    expect(button.getAttribute("aria-label")).toBe("Close");
+  });
+
+  it("pulls the 44 px box back with negative margins so the Alert row does not grow", () => {
+    const { classes } = closeClasses();
+    expect(classes).toContain("-my-2.5");
+    expect(classes).toContain("-mr-2.5");
+  });
+
+  it("keeps a visible focus outline on the close button", () => {
+    const { classes } = closeClasses();
+    expect(classes).toContain("focus-visible:outline-2");
+  });
+});
+
 describe("Button size", () => {
   const classesOf = (size?: "sm" | "md" | "lg") => {
     render(<Button size={size}>Go</Button>);

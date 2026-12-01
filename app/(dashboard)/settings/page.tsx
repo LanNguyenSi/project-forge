@@ -31,7 +31,7 @@ function CopyButton({ text }: { text: string }) {
     <button
       type="button"
       aria-label="Copy to clipboard"
-      className="ml-2 text-forge-ash hover:text-forge-mist transition shrink-0"
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center -my-2.5 -mr-2.5 ml-2 text-forge-ash hover:text-forge-mist focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current transition"
       onClick={() => {
         navigator.clipboard.writeText(text);
         setCopied(true);

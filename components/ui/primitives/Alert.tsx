@@ -38,7 +38,7 @@ export function Alert({
           <button
             onClick={onClose}
             aria-label="Close"
-            className="opacity-80 hover:opacity-100 focus-visible:opacity-100 text-lg leading-none transition"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center -my-2.5 -mr-2.5 opacity-80 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current text-lg leading-none transition"
           >
             &times;
           </button>
