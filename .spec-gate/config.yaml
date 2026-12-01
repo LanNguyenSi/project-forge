@@ -1,0 +1,8 @@
+# Who may approve a spec, and which accounts are agents (never approvers).
+# Changed by a person, in a pull request of its own.
+#
+# Agents work under LanNguyenSi, so that account is the agent identity and
+# its approve never counts. The GitHub App triologue-agents approves a spec
+# pull request only on the operator's explicit instruction.
+approvers: ["triologue-agents[bot]"]
+agent_identities: [LanNguyenSi]

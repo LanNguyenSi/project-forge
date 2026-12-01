@@ -1,0 +1,16 @@
+# The only commands a spec-gate runner may execute in this repository.
+# Changed by a person, in a pull request of its own. Format: spec-gate
+# docs/formats.md, section commands.yaml.
+#
+# discovery lists the valid selectors: one test file path per line
+# (vitest list --filesOnly; works because no vitest project has a name).
+# unit runs exactly one such file.
+discovery:
+  argv: ["npx", "vitest", "list", "--filesOnly"]
+commands:
+  unit:
+    argv: ["npx", "vitest", "run", "{selector}"]
+  typecheck:
+    argv: ["npm", "run", "typecheck"]
+  lint:
+    argv: ["npm", "run", "lint"]
