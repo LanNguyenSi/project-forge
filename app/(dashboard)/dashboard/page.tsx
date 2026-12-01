@@ -100,7 +100,7 @@ export default function DashboardPage() {
           )}
 
           {/* ── Your projects ─────────────────────────── */}
-          <ProjectsCard />
+          <ProjectsCard githubPatConnected={githubConnected} />
 
           {/* ── How it works ─────────────────────────── */}
           <div>

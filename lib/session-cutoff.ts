@@ -35,6 +35,14 @@
  *                                  supplies the token
  *   app/api/dashboard (GET)        session; only says whether a usable token
  *                                  exists
+ *   app/api/dashboard/projects/sync (POST)
+ *                                  session; cutoff in the same read as the
+ *                                  token; the token only goes to api.github.com
+ *                                  as a Bearer token and is never returned
+ *   app/api/dashboard/projects/sync/apply (POST)
+ *                                  session; cutoff in the same read as the
+ *                                  token; the token only goes to api.github.com
+ *                                  as a Bearer token and is never returned
  *   lib/github-pat.ts readGithubPat
  *                                  decrypts for the callers above; rewrites a
  *                                  legacy plaintext token encrypted only while

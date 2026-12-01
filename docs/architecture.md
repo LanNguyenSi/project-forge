@@ -77,7 +77,7 @@ project-forge/
 │   │   ├── publish/route.ts      # Web UI publish (session auth)
 │   │   ├── ai-assist/route.ts    # AI form enrichment ("magic fill", session auth)
 │   │   ├── health/route.ts       # Public liveness probe (compose healthcheck)
-│   │   └── dashboard/            # profile (route.ts), API tokens (tokens/), GitHub PAT (pat/)
+│   │   └── dashboard/            # profile (route.ts), API tokens (tokens/), GitHub PAT (pat/), projects (projects/: list + remove, sync/ check, sync/apply/)
 │   ├── docs/page.tsx             # Swagger UI over public/openapi.json (layout.tsx sets the title)
 │   ├── styleguide/page.tsx       # UI primitives showcase (layout.tsx sets the title)
 │   ├── page.tsx                  # Public landing page (sends signed-in users to /dashboard)
