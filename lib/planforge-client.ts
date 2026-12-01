@@ -347,8 +347,25 @@ export interface DisallowedEntry {
   path: string;
 }
 
+const GIT_METADATA_KIND = "git metadata entry";
+
 /**
- * Returns the first entry under `root` (sorted order, depth first) that is
+ * The tree later becomes a repository root that is `git init`-ed and
+ * committed. An existing `.git` directory would keep its `hooks/` (run by the
+ * commit) and `config` (`core.hooksPath`, `core.fsmonitor`), and a `.git`
+ * file redirects git to another directory with `gitdir:`. So any entry named
+ * `.git`, in any ASCII letter case (git itself refuses it as a path
+ * component), at any depth and of any kind, is refused. Names that merely
+ * start with `.git` (`.github`, `.gitignore`, `.gitattributes`, `.gitkeep`,
+ * `.gitmodules`) are ordinary files and stay allowed.
+ */
+function isGitMetadataName(name: string): boolean {
+  return name.toLowerCase() === ".git";
+}
+
+/**
+ * Returns the first entry under `root` (sorted order, depth first) that is a
+ * `.git` entry (checked by name before its kind, and never entered), or
  * anything but a regular file with one name or a directory, or null when the
  * tree is plain. A link's target is never read or reported.
  */
@@ -357,10 +374,16 @@ export async function findDisallowedEntry(root: string): Promise<DisallowedEntry
     const names = (await fs.readdir(dir)).sort();
     for (const name of names) {
       const full = path.join(dir, name);
+      const rel = () => path.relative(root, full).split(path.sep).join("/");
+      // Name rule first: a `.git` entry of any kind is refused before the
+      // kind check and is never entered.
+      if (isGitMetadataName(name)) {
+        return { kind: GIT_METADATA_KIND, path: rel() };
+      }
       const stat = await fs.lstat(full);
       const kind = describeKind(stat);
       if (kind) {
-        return { kind, path: path.relative(root, full).split(path.sep).join("/") };
+        return { kind, path: rel() };
       }
       if (stat.isDirectory()) {
         const found = await walk(full);
