@@ -7,7 +7,16 @@ import type { ProjectInput, Attachment } from "@/lib/types";
 // UI and the API cannot drift apart on that limit. The server's total and
 // count checks use the separate MAX_ATTACHMENT_TOTAL_CHARS and
 // MAX_ATTACHMENTS constants in the same module.
-import { MAX_ATTACHMENT_CHARS, PROMPT_MODE_MAX_CHARS } from "@/lib/limits";
+import {
+  GENERATE_CONSTRAINTS_MAX_CHARS,
+  GENERATE_FEATURES_MAX_CHARS,
+  GENERATE_PROJECT_NAME_MAX_CHARS,
+  GENERATE_SUMMARY_MAX_CHARS,
+  GENERATE_TARGET_USERS_MAX_CHARS,
+  MAX_ATTACHMENT_CHARS,
+  PROMPT_MODE_MAX_CHARS,
+  generateTextLimitError,
+} from "@/lib/limits";
 import { Button, Input, Textarea, Label, Field, Alert } from "@/components/ui/primitives";
 
 /**
@@ -192,12 +201,23 @@ export function ProjectForm({ onSubmit, isLoading = false, initialValues }: Proj
       setFormError("Please add at least one target user.");
       return;
     }
-    onSubmit({
+    const payload = {
       projectName: name.trim(),
       summary: summary.trim(),
       features,
       constraints: constraintsText.split("\n").map((c) => c.trim()).filter(Boolean),
       targetUsers,
+    };
+    // The same caps the generate routes enforce. maxLength cannot bound
+    // values set programmatically (magic fill) or the item counts, so the
+    // browser refuses a body the server would answer with 413.
+    const limitError = generateTextLimitError(payload);
+    if (limitError) {
+      setFormError(`Too long: ${limitError}.`);
+      return;
+    }
+    onSubmit({
+      ...payload,
       // Only include `attachments` when the user actually selected a file;
       // the route and planforge both special-case absence to preserve the
       // pre-v0.1 wire shape.
@@ -405,6 +425,7 @@ export function ProjectForm({ onSubmit, isLoading = false, initialValues }: Proj
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="my-awesome-project"
+          maxLength={GENERATE_PROJECT_NAME_MAX_CHARS}
           required
         />
       </Field>
@@ -415,6 +436,7 @@ export function ProjectForm({ onSubmit, isLoading = false, initialValues }: Proj
           value={summary}
           onChange={(e) => setSummary(e.target.value)}
           placeholder="A brief description of what this project does and why it exists..."
+          maxLength={GENERATE_SUMMARY_MAX_CHARS}
           required
           rows={3}
         />
@@ -426,6 +448,7 @@ export function ProjectForm({ onSubmit, isLoading = false, initialValues }: Proj
           value={featuresText}
           onChange={(e) => setFeaturesText(e.target.value)}
           placeholder={"user authentication\ndashboard with analytics\nREST API"}
+          maxLength={GENERATE_FEATURES_MAX_CHARS}
           rows={4}
         />
       </Field>
@@ -436,6 +459,7 @@ export function ProjectForm({ onSubmit, isLoading = false, initialValues }: Proj
           value={constraintsText}
           onChange={(e) => setConstraintsText(e.target.value)}
           placeholder={"TypeScript only\nmust be deployable with Docker\nno external auth providers"}
+          maxLength={GENERATE_CONSTRAINTS_MAX_CHARS}
           rows={3}
         />
       </Field>
@@ -446,6 +470,7 @@ export function ProjectForm({ onSubmit, isLoading = false, initialValues }: Proj
           value={targetUsersText}
           onChange={(e) => setTargetUsersText(e.target.value)}
           placeholder={"developers\ninternal team"}
+          maxLength={GENERATE_TARGET_USERS_MAX_CHARS}
           rows={2}
         />
       </Field>
