@@ -10,8 +10,17 @@ across all of the user's tokens. Only `POST /api/v1/publish` and the one-shot
 The slot is taken when the request starts, so parallel requests cannot
 exceed the limit, and it is given back when the request fails (a `4xx` or
 `5xx` answer): only a repository that was published counts.
-`generate`, `preview`, and the project list and delete endpoints are
-unmetered. Repositories published from the web UI are not counted and are not
+`preview`, and the project list and delete endpoints are unmetered.
+Generation has its own per-user budget: 20 calls per hour, counted across
+all of the user's tokens and the web UI and shared by `POST /api/generate`,
+`POST /api/v1/generate` and `POST /api/v1/projects`; the web UI's AI-assist
+(magic fill) has a separate budget of 60 calls per hour. The hour starts at
+the user's first counted call. A call that fails authentication or validation
+(`401`, `400`, `413`) is not counted; on `POST /api/v1/projects` a missing
+GitHub token is checked after the budget and does count. A counted call is not handed back when
+the generation fails afterwards. A call over the budget answers `429` with a
+`Retry-After` header (whole seconds until the window ends) and is not run.
+The counters live in the server process and reset on restart. Repositories published from the web UI are not counted and are not
 returned by `GET /api/v1/projects`.
 
 Request bodies are size-capped: 64 KiB for `publish` and broker

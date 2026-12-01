@@ -15,6 +15,7 @@ import {
   attachmentLimitError,
   generateTextLimitError,
 } from "@/lib/limits";
+import { generateBudgetRefusal } from "@/lib/generate-rate-limit";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 // End-to-end cap for plan + scaffold + tar + SSE + untar. The planforge
@@ -43,7 +44,8 @@ export async function POST(req: NextRequest) {
   }
 
   // Note: generate does NOT count against the publish rate limit (rolling 24-hour window).
-  // Only publish does, since generate doesn't create a repo.
+  // Only publish does, since generate doesn't create a repo. It has its own
+  // per-user budget below (lib/generate-rate-limit.ts).
 
   let sessionId: string | null = null;
 
@@ -81,6 +83,12 @@ export async function POST(req: NextRequest) {
         { status: 413 },
       );
     }
+
+    // Per-user generate budget, keyed by the token's owner so all tokens of a
+    // user and the web UI share it. Taken after the cheap refusals above and
+    // before the first paid step.
+    const overBudget = generateBudgetRefusal(tokenRecord.userId);
+    if (overBudget) return overBudget;
 
     sessionId = randomUUID();
     const tempDir = path.join(TEMP_ROOT, sessionId);

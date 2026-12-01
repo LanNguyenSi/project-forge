@@ -49,8 +49,13 @@ export const NO_ADDRESS_KEY = "__no_client_address__";
 
 type Entry = { count: number; windowEnd: number };
 
-interface AttemptLimiter {
+export interface AttemptLimiter {
   take(address: string | null, now?: number): boolean;
+  /**
+   * Milliseconds until the live window of this key ends; 0 when the key has
+   * no live window. Read-only: counts nothing.
+   */
+  retryAfterMs(address: string | null, now?: number): number;
   count(): number;
   reset(): void;
 }
@@ -59,7 +64,7 @@ interface AttemptLimiter {
  * One independent limiter: its own map, cap and window, the same semantics
  * (fixed window per key, bounded map, shared fallback key).
  */
-function createAttemptLimiter(maxAttempts: number, windowMs: number): AttemptLimiter {
+export function createAttemptLimiter(maxAttempts: number, windowMs: number): AttemptLimiter {
   const attempts = new Map<string, Entry>();
 
   function live(key: string, now: number): Entry | undefined {
@@ -110,6 +115,10 @@ function createAttemptLimiter(maxAttempts: number, windowMs: number): AttemptLim
       if (!makeRoom(now)) return true; // untracked: allowed, not counted
       attempts.set(key, { count: 1, windowEnd: now + windowMs });
       return true;
+    },
+    retryAfterMs(address, now = Date.now()) {
+      const entry = live(address ?? NO_ADDRESS_KEY, now);
+      return entry ? Math.max(0, entry.windowEnd - now) : 0;
     },
     count: () => attempts.size,
     reset: () => attempts.clear(),

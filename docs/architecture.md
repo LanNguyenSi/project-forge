@@ -236,8 +236,9 @@ window, so it already takes part in no count) belongs to a request that died
 long ago and is deleted, for every user, by the next `reserveUsage` before its
 quota check. The atomicity relies on
 SQLite serializing writers. It is consumed only by the publish path
-(`app/api/v1/publish`) and the one-shot `POST /api/v1/projects`; `generate`,
-`preview`, and the list/delete endpoints are unmetered.
+(`app/api/v1/publish`) and the one-shot `POST /api/v1/projects`; `preview`
+and the list/delete endpoints are unmetered. The paid generation routes have a
+separate per-user hourly budget in process memory (`lib/generate-rate-limit.ts`).
 
 Failed credentials sign-ins are limited separately by `lib/signin-rate-limit.ts`:
 per submitted email and per client address, with counters in process memory (per

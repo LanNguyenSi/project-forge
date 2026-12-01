@@ -23,6 +23,7 @@ import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { GENERATE_MAX_BODY_BYTES, MIDDLEWARE_BODY_CLONE_LIMIT_BYTES, generateTextLimitError } from "@/lib/limits";
 import { readGithubPat } from "@/lib/github-pat";
 import { publishGitEnv } from "@/lib/publish-git";
+import { generateBudgetRefusal } from "@/lib/generate-rate-limit";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 
@@ -182,6 +183,12 @@ export async function POST(req: NextRequest) {
         { status: 413 }
       );
     }
+
+    // Per-user generate budget (lib/generate-rate-limit.ts), shared with the
+    // generate routes. Inside the try, so the finally below releases the
+    // reserved publish slot when the call is refused; before the PAT lookup.
+    const overBudget = generateBudgetRefusal(tokenRecord.userId);
+    if (overBudget) return overBudget;
 
     // Get user's GitHub PAT
     const user = tokenRecord.user;

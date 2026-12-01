@@ -107,7 +107,7 @@ function DocsContent() {
       </Card>
 
       <Alert variant="warning">
-        <strong>Rate Limits:</strong> The REST API allows <strong>10 project publishes per user in any rolling 24-hour window</strong>, shared across all of your API tokens. The generate, preview, and list/delete endpoints are unmetered.
+        <strong>Rate Limits:</strong> The REST API allows <strong>10 project publishes per user in any rolling 24-hour window</strong>, shared across all of your API tokens. Generation (<code>POST /api/v1/generate</code> and <code>POST /api/v1/projects</code>, together with the web generator) is limited to <strong>20 calls per user per hour</strong>, also shared across your tokens. Preview and list/delete are unmetered.
       </Alert>
     </div>
   );

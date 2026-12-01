@@ -20,6 +20,7 @@ import { resolveDependsOn, validateProjectName } from '@/lib/v1-shared';
 import { internalErrorDetails } from "@/lib/server-error";
 import { readJsonBody, BodyTooLargeError } from '@/lib/read-json-body';
 import { GENERATE_MAX_BODY_BYTES, attachmentLimitError, generateTextLimitError } from '@/lib/limits';
+import { generateBudgetRefusal } from '@/lib/generate-rate-limit';
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? '/tmp/project-forge';
 // End-to-end cap for plan + scaffold + tar + SSE + untar. Server-side
@@ -78,6 +79,12 @@ export async function POST(req: NextRequest) {
         { status: 413 }
       );
     }
+
+    // Per-user generate budget (lib/generate-rate-limit.ts), shared with the
+    // API routes: taken after the cheap refusals above and before the first
+    // paid step, so a refused call never reaches mkdir, AI or planforge.
+    const overBudget = generateBudgetRefusal(session.user.id);
+    if (overBudget) return overBudget;
 
     sessionId = randomUUID();
     const tempDir = path.join(TEMP_ROOT, sessionId);

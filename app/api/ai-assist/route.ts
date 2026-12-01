@@ -10,6 +10,7 @@ import {
   FILE_MODE_MAX_CHARS,
   PROMPT_MODE_MAX_CHARS,
 } from "@/lib/limits";
+import { aiAssistBudgetRefusal } from "@/lib/generate-rate-limit";
 
 const PROMPT_SYSTEM_PROMPT = `You are a project specification assistant. Extract project details from user descriptions and return structured JSON.
 
@@ -55,16 +56,18 @@ Guidelines:
 // Both handlers sit behind the NextAuth session, like app/api/generate and
 // app/api/publish, so an anonymous caller can neither probe the configured
 // provider/model nor drive LLM calls at our cost.
-async function requireSession(): Promise<NextResponse | null> {
+async function requireSession(): Promise<
+  { denied: NextResponse; userId?: undefined } | { denied: null; userId: string }
+> {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
-    return NextResponse.json({ ok: false, error: "Not authenticated" }, { status: 401 });
+    return { denied: NextResponse.json({ ok: false, error: "Not authenticated" }, { status: 401 }) };
   }
-  return null;
+  return { denied: null, userId: session.user.id };
 }
 
 export async function GET() {
-  const denied = await requireSession();
+  const { denied } = await requireSession();
   if (denied) return denied;
   const capabilities = getAiCapabilities();
   return NextResponse.json({
@@ -95,7 +98,7 @@ function sanitizeFileName(raw: unknown): string {
 
 export async function POST(req: NextRequest) {
   try {
-    const denied = await requireSession();
+    const { denied, userId } = await requireSession();
     if (denied) return denied;
     const body = (await readJsonBody(req, AI_ASSIST_MAX_BODY_BYTES)) as AiAssistRequest;
     // Back-compat: an older client that sends only `{ prompt }` is
@@ -152,6 +155,11 @@ export async function POST(req: NextRequest) {
     if (!capabilities.enabled) {
       return NextResponse.json({ ok: false, error: "No AI provider configured" }, { status: 500 });
     }
+
+    // Per-user magic-fill budget (lib/generate-rate-limit.ts): after the
+    // cheap refusals and the provider check above, before the provider call.
+    const overBudget = aiAssistBudgetRefusal(userId);
+    if (overBudget) return overBudget;
 
     // File mode carries materially more input than prompt mode (up to
     // 50k chars, ~12.5k tokens). 500 output tokens is still enough for
