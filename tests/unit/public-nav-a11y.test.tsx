@@ -92,4 +92,19 @@ describe("PublicNav one-line header at 390 px", () => {
     expect(classes).toContain("sm:inline-flex");
     expect(login.getAttribute("href")).toBe("/login");
   });
+
+  it("pads the nav with 16 px below sm (px-4, the value that fits 390 px)", () => {
+    render(<PublicNav />);
+    const classes = screen.getByRole("navigation").className.split(/\s+/);
+    expect(classes).toContain("px-4");
+    expect(classes).toContain("sm:px-6");
+  });
+
+  it("tightens the right link group to 12 px below sm (gap-3, the value that fits 390 px)", () => {
+    render(<PublicNav />);
+    const group = screen.getByRole("link", { name: "Docs" }).parentElement!;
+    const classes = group.className.split(/\s+/);
+    expect(classes).toContain("gap-3");
+    expect(classes).toContain("sm:gap-5");
+  });
 });

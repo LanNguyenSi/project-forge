@@ -147,6 +147,17 @@ describe("Alert close button target size", () => {
     const { button } = closeClasses();
     expect(button.getAttribute("aria-label")).toBe("Close");
   });
+
+  it("pulls the 44 px box back with negative margins so the Alert row does not grow", () => {
+    const { classes } = closeClasses();
+    expect(classes).toContain("-my-2.5");
+    expect(classes).toContain("-mr-2.5");
+  });
+
+  it("keeps a visible focus outline on the close button", () => {
+    const { classes } = closeClasses();
+    expect(classes).toContain("focus-visible:outline-2");
+  });
 });
 
 describe("Button size", () => {

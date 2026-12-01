@@ -123,6 +123,9 @@ describe("settings page Copy token button", () => {
     const classes = copy.className.split(/\s+/);
     expect(classes).toContain("h-11");
     expect(classes).toContain("w-11");
+    // the negative margins keep the 44 px box from widening the token line
+    expect(classes).toContain("-my-2.5");
+    expect(classes).toContain("-mr-2.5");
     expect(copy.getAttribute("aria-label")).toBe("Copy to clipboard");
   });
 });
