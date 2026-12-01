@@ -26,7 +26,7 @@ their caps answer `413` on `POST /api/v1/projects`, `POST /api/v1/generate`
 and `POST /api/generate`, with a `details` string naming the field:
 `summary` 4,000 characters; `features` 100 entries and 8,000 characters
 summed over the entries; `constraints` 50 and 4,000; `targetUsers` 30 and
-2,000; `projectName` 100. A field of the wrong type is refused the same way.
+2,000; `projectName` 100. Characters count at their JSON-escaped width (a quote, a backslash or a control character counts 2 to 6). A field of the wrong type is refused the same way.
 
 The [project-forge.opentriologue.ai/docs](https://project-forge.opentriologue.ai/docs)
 Swagger UI documents the same six v1 operations interactively.

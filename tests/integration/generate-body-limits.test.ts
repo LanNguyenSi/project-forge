@@ -210,8 +210,8 @@ describe("POST /api/generate body & attachment caps", () => {
 
   it("accepts a legitimate maximal body far above 64 KiB on the wire", async () => {
     // A single attachment at exactly the per-file/total cap (50k chars)
-    // plus a large summary, all U+0001 (the worst-case JSON escape, 6
-    // bytes per char): ~420 KB on the wire, 6.4x over the 64 KiB
+    // plus a summary at its escaped-width cap, all U+0001 (the worst-case JSON escape, 6
+    // bytes per char): ~304 KB on the wire, 4.6x over the 64 KiB
     // default cap yet inside GENERATE_MAX_BODY_BYTES, so no check on
     // the route's way may answer 413. PLANFORGE_URL unset makes the
     // pipeline fail with its existing 500 after every size gate, which
@@ -221,7 +221,7 @@ describe("POST /api/generate body & attachment caps", () => {
     delete process.env.PLANFORGE_SERVICE_TOKEN;
     const body = {
       projectName: "my-proj",
-      summary: "\u0001".repeat(GENERATE_SUMMARY_MAX_CHARS),
+      summary: "\u0001".repeat(Math.floor(GENERATE_SUMMARY_MAX_CHARS / 6)),
       attachments: [attachment(MAX_ATTACHMENT_CHARS, "doc.md", "\u0001")],
     };
     const wireBytes = new TextEncoder().encode(JSON.stringify(body)).byteLength;
@@ -278,14 +278,14 @@ describe("POST /api/v1/generate body & attachment caps", () => {
   it("accepts a legitimate maximal body far above 64 KiB on the wire", async () => {
     // Same worst-case-escaped payload as the web route's acceptance
     // test: an attachment at exactly the per-file/total cap plus a
-    // large summary, ~420 KB on the wire. The v1 route still runs the
+    // summary at its escaped-width cap, ~304 KB on the wire. The v1 route still runs the
     // attachment gate and reads under GENERATE_MAX_BODY_BYTES, so the
     // answer is the pipeline's own failure, never 413.
     delete process.env.PLANFORGE_URL;
     delete process.env.PLANFORGE_SERVICE_TOKEN;
     const body = {
       projectName: "my-proj",
-      summary: "\u0001".repeat(GENERATE_SUMMARY_MAX_CHARS),
+      summary: "\u0001".repeat(Math.floor(GENERATE_SUMMARY_MAX_CHARS / 6)),
       attachments: [attachment(MAX_ATTACHMENT_CHARS, "doc.md", "\u0001")],
     };
     const wireBytes = new TextEncoder().encode(JSON.stringify(body)).byteLength;

@@ -873,7 +873,7 @@
         "properties": {
           "projectName": {
             "type": "string",
-            "description": "Name of the project (will be used as GitHub repository name). This schema is shared by POST /api/v1/projects and POST /api/v1/generate; the pattern reflects generate's real validator (lib/v1-shared.ts PROJECT_NAME_RE). POST /api/v1/projects does not enforce this pattern itself -- it only rejects an empty projectName -- so a wider valid name there may fail if later passed through generate.",
+            "description": "Name of the project (will be used as GitHub repository name). This schema is shared by POST /api/v1/projects and POST /api/v1/generate; the pattern reflects generate's real validator (lib/v1-shared.ts PROJECT_NAME_RE). POST /api/v1/projects does not enforce this pattern itself: it rejects an empty projectName and, like every text field, one over 100 characters with 413, so a wider valid name there may fail if later passed through generate.",
             "example": "my-awesome-app",
             "pattern": "^[a-zA-Z0-9._-]{1,100}$",
             "maxLength": 100

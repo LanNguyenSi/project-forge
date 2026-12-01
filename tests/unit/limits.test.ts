@@ -201,6 +201,68 @@ describe("generateTextLimitError", () => {
     );
     expect(generateTextLimitError({ ...base, features })).toMatch(/^features has /);
   });
+
+  it("counts characters untrimmed: a whitespace-only entry over the cap fails", () => {
+    expect(
+      generateTextLimitError({ ...base, features: [" ".repeat(GENERATE_FEATURES_MAX_CHARS + 1)] })
+    ).toMatch(/^features total /);
+    expect(generateTextLimitError({ ...base, features: [" ".repeat(GENERATE_FEATURES_MAX_CHARS)] })).toBeNull();
+  });
+
+  it.each([["''", ""], ["0", 0], ["false", false]])(
+    "a falsy non-array features value %s fails with the array-type error",
+    (_label, features) => {
+      expect(generateTextLimitError({ ...base, features })).toMatch(/^features must be an array of strings/);
+    }
+  );
+
+  it("treats a null summary as absent (the required-field check is the caller's job)", () => {
+    expect(generateTextLimitError({ ...base, summary: null })).toBeNull();
+  });
+
+  describe("JSON-escaped width", () => {
+    const esc = (s: string) => JSON.stringify(s).length - 2;
+
+    it("keeps the worst case at the caps (control characters) inside the text budget", () => {
+      // Each field filled with U+0001 (6 escaped chars each) up to its cap.
+      const fill = (cap: number) => "\u0001".repeat(Math.floor(cap / 6));
+      const worst = {
+        projectName: fill(GENERATE_PROJECT_NAME_MAX_CHARS),
+        summary: fill(GENERATE_SUMMARY_MAX_CHARS),
+        features: [fill(GENERATE_FEATURES_MAX_CHARS)],
+        constraints: [fill(GENERATE_CONSTRAINTS_MAX_CHARS)],
+        targetUsers: [fill(GENERATE_TARGET_USERS_MAX_CHARS)],
+      };
+      expect(generateTextLimitError(worst)).toBeNull();
+      const escaped =
+        esc(worst.projectName) +
+        esc(worst.summary) +
+        esc(worst.features[0]) +
+        esc(worst.constraints[0]) +
+        esc(worst.targetUsers[0]);
+      expect(escaped).toBeGreaterThan(0.9 * 18_100);
+      expect(escaped).toBeLessThanOrEqual(GENERATE_TEXT_BUDGET_CHARS);
+    });
+
+    it.each([
+      ["a quote", '"', 2],
+      ["a control character", "\u0001", 6],
+    ])("summary: %s is counted at its escaped width, the cap passes and one more fails", (_label, ch, width) => {
+      const n = Math.floor(GENERATE_SUMMARY_MAX_CHARS / width);
+      const atCap = ch.repeat(n) + "x".repeat(GENERATE_SUMMARY_MAX_CHARS - n * width);
+      expect(esc(atCap)).toBe(GENERATE_SUMMARY_MAX_CHARS);
+      expect(generateTextLimitError({ ...base, summary: atCap })).toBeNull();
+      expect(generateTextLimitError({ ...base, summary: atCap + "x" })).toMatch(
+        new RegExp(`^summary is ${(GENERATE_SUMMARY_MAX_CHARS + 1).toLocaleString("en-US")} chars`)
+      );
+    });
+
+    it("array entries: the summed escaped width is capped, not the string length", () => {
+      const atCap = ['"'.repeat(GENERATE_TARGET_USERS_MAX_CHARS / 2)];
+      expect(generateTextLimitError({ ...base, targetUsers: atCap })).toBeNull();
+      expect(generateTextLimitError({ ...base, targetUsers: [...atCap, "x"] })).toMatch(/^targetUsers total /);
+    });
+  });
 });
 
 describe("public/openapi.json ProjectRequest caps", () => {

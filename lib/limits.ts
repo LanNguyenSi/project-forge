@@ -175,8 +175,11 @@ export function attachmentLimitError(attachments: unknown): string | null {
  * each field twice (the project input and the derived planforge input),
  * so the caps sum to at most GENERATE_TEXT_BUDGET_CHARS (pinned by a unit
  * test) and the doubled text plus the system prompt stays inside the
- * hosted-provider context. Array caps count the characters summed over
- * the entries. The web form enforces the same numbers.
+ * hosted-provider context. Characters are counted at their JSON-escaped
+ * width (a quote, a backslash or a control character counts 2 to 6), the
+ * form the prompt serialisation puts them in, so the caps bound the escaped
+ * text and not only the string length. Array caps count that width summed
+ * over the entries. The web form enforces the same numbers.
  */
 export const GENERATE_PROJECT_NAME_MAX_CHARS = 100;
 export const GENERATE_SUMMARY_MAX_CHARS = 4_000;
@@ -186,6 +189,11 @@ export const GENERATE_CONSTRAINTS_MAX_CHARS = 4_000;
 export const GENERATE_CONSTRAINTS_MAX_ITEMS = 50;
 export const GENERATE_TARGET_USERS_MAX_CHARS = 2_000;
 export const GENERATE_TARGET_USERS_MAX_ITEMS = 30;
+
+/** Width of `value` as a JSON string body, without the surrounding quotes. */
+function escapedWidth(value: string): number {
+  return JSON.stringify(value).length - 2;
+}
 
 const GENERATE_ARRAY_FIELDS = [
   { field: "features", maxChars: GENERATE_FEATURES_MAX_CHARS, maxItems: GENERATE_FEATURES_MAX_ITEMS },
@@ -198,7 +206,8 @@ const GENERATE_ARRAY_FIELDS = [
  * Returns a human-readable reason for the first violation, or null. Fields
  * are checked in a fixed order: projectName, summary, features,
  * constraints, targetUsers; for an array, the type, then the item count,
- * then the summed characters. An absent (undefined or null) field passes:
+ * then the summed characters (all counted at their JSON-escaped width, the
+ * text as it is, untrimmed). An absent (undefined or null) field passes:
  * required-field checks are the caller's job.
  */
 export function generateTextLimitError(input: unknown): string | null {
@@ -213,8 +222,9 @@ export function generateTextLimitError(input: unknown): string | null {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") return `${field} must be a string`;
-    if (value.length > maxChars) {
-      return `${field} is ${value.length.toLocaleString("en-US")} chars; limit is ${maxChars.toLocaleString("en-US")}`;
+    const width = escapedWidth(value);
+    if (width > maxChars) {
+      return `${field} is ${width.toLocaleString("en-US")} chars; limit is ${maxChars.toLocaleString("en-US")}`;
     }
   }
 
@@ -228,7 +238,7 @@ export function generateTextLimitError(input: unknown): string | null {
     let totalChars = 0;
     for (const entry of value) {
       if (typeof entry !== "string") return `${field} must be an array of strings`;
-      totalChars += entry.length;
+      totalChars += escapedWidth(entry);
     }
     if (totalChars > maxChars) {
       return `${field} total ${totalChars.toLocaleString("en-US")} chars; limit is ${maxChars.toLocaleString("en-US")}`;
