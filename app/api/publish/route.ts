@@ -13,6 +13,7 @@ import { runCommand } from "@/lib/subprocess";
 import { SESSION_UUID_RE, readForgeMeta, isSessionExpired } from "@/lib/v1-shared";
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { DEFAULT_MAX_BODY_BYTES } from "@/lib/limits";
+import { publishGitEnv } from "@/lib/publish-git";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 
@@ -202,7 +203,7 @@ async function runGitCommands(
     runCommand("git", args, {
       cwd: repoPath,
       timeoutMs,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+      env: publishGitEnv(),
     });
 
   // Strip forge bookkeeping so the ownership record never lands in the
@@ -216,9 +217,9 @@ async function runGitCommands(
   await git(["config", "user.email", "forge@project-forge.dev"]);
   await git(["config", "user.name", "project-forge"]);
   await git(["add", "-A"]);
-  await git(["commit", "-m", "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge (https://github.com/LanNguyenSi/agent-planforge) · Scaffolded with scaffoldkit (https://github.com/LanNguyenSi/scaffoldkit)"]);
+  await git(["commit", "--no-verify", "-m", "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge (https://github.com/LanNguyenSi/agent-planforge) · Scaffolded with scaffoldkit (https://github.com/LanNguyenSi/scaffoldkit)"]);
   await git(["remote", "add", "origin", authedUrl]);
-  await git(["push", "-u", "origin", "main"], 30_000);
+  await git(["push", "--no-verify", "-u", "origin", "main"], 30_000);
   // Neutralize the PAT from .git/config immediately after push so a token
   // never survives in the temp dir if later cleanup is skipped.
   await git(["remote", "set-url", "origin", cloneUrl]);
