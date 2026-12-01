@@ -366,17 +366,66 @@
               }
             }
           },
-          "429": {
-            "description": "Rate limit exceeded",
+          "413": {
+            "description": "Payload too large - request body or text field over its cap",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 },
-                "example": {
-                  "ok": false,
-                  "error": "Rate limit exceeded",
-                  "details": "Maximum 10 projects per rolling 24 hours. Used: 10/10"
+                "examples": {
+                  "bodyTooLarge": {
+                    "summary": "Request body over the byte cap",
+                    "value": {
+                      "ok": false,
+                      "error": "Request body too large"
+                    }
+                  },
+                  "textTooLong": {
+                    "summary": "Text field over its cap",
+                    "value": {
+                      "ok": false,
+                      "error": "Text fields exceed the size limits",
+                      "details": "summary is over 4,000 characters"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded. Either the publish quota is used up (10 projects per rolling 24 hours) or the user's generate budget is (20 generate calls per hour, shared with POST /api/v1/generate, all API tokens and the web UI; this one carries a Retry-After header).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "publishQuota": {
+                    "summary": "Publish quota used up",
+                    "value": {
+                      "ok": false,
+                      "error": "Rate limit exceeded",
+                      "details": "Maximum 10 projects per rolling 24 hours. Used: 10/10"
+                    }
+                  },
+                  "generateBudget": {
+                    "summary": "Generate budget used up",
+                    "value": {
+                      "ok": false,
+                      "error": "Too many generate requests, try again later",
+                      "details": "20 per hour per user"
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Only on the generate-budget refusal: seconds until the user's generate window ends.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
                 }
               }
             }
@@ -521,6 +570,62 @@
                     "value": {
                       "ok": false,
                       "error": "Invalid or revoked API token"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload too large - request body, attachment or text field over its cap",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "bodyTooLarge": {
+                    "summary": "Request body over the byte cap",
+                    "value": {
+                      "ok": false,
+                      "error": "Request body too large"
+                    }
+                  },
+                  "textTooLong": {
+                    "summary": "Text field over its cap",
+                    "value": {
+                      "ok": false,
+                      "error": "Text fields exceed the size limits",
+                      "details": "summary is over 4,000 characters"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many generate requests. Each user may start 20 generate calls per hour, counted across all of the user's API tokens, the web UI and POST /api/v1/projects; the window starts at the first counted call and a call that fails validation (400, 401, 413) is not counted. The counter is per server process and resets on restart.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the user's generate window ends and calls are served again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "generateBudget": {
+                    "summary": "Generate budget used up",
+                    "value": {
+                      "ok": false,
+                      "error": "Too many generate requests, try again later",
+                      "details": "20 per hour per user"
                     }
                   }
                 }
