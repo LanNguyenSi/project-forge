@@ -21,7 +21,12 @@ the web UI enforces) and 361,712 bytes for the web UI's own AI-assist
 endpoint. An oversized body answers `413`, also a chunked body
 without a `Content-Length` header; `POST /api/generate`
 and `POST /api/v1/generate` also answer `413` for attachments over the
-per-file, total or count limit before anything is written.
+per-file, total or count limit before anything is written. Text fields over
+their caps answer `413` on `POST /api/v1/projects`, `POST /api/v1/generate`
+and `POST /api/generate`, with a `details` string naming the field:
+`summary` 4,000 characters; `features` 100 entries and 8,000 characters
+summed over the entries; `constraints` 50 and 4,000; `targetUsers` 30 and
+2,000; `projectName` 100. A field of the wrong type is refused the same way.
 
 The [project-forge.opentriologue.ai/docs](https://project-forge.opentriologue.ai/docs)
 Swagger UI documents the same six v1 operations interactively.

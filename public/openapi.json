@@ -875,16 +875,19 @@
             "type": "string",
             "description": "Name of the project (will be used as GitHub repository name). This schema is shared by POST /api/v1/projects and POST /api/v1/generate; the pattern reflects generate's real validator (lib/v1-shared.ts PROJECT_NAME_RE). POST /api/v1/projects does not enforce this pattern itself -- it only rejects an empty projectName -- so a wider valid name there may fail if later passed through generate.",
             "example": "my-awesome-app",
-            "pattern": "^[a-zA-Z0-9._-]{1,100}$"
+            "pattern": "^[a-zA-Z0-9._-]{1,100}$",
+            "maxLength": 100
           },
           "summary": {
             "type": "string",
-            "description": "Brief description of what the project does",
-            "example": "A web application for managing tasks"
+            "description": "Brief description of what the project does. At most 4,000 characters; longer text answers 413.",
+            "example": "A web application for managing tasks",
+            "maxLength": 4000
           },
           "features": {
             "type": "array",
-            "description": "List of core features the project should have",
+            "description": "List of core features the project should have. At most 100 entries and 8,000 characters summed over the entries; more answers 413.",
+            "maxItems": 100,
             "items": {
               "type": "string"
             },
@@ -896,7 +899,8 @@
           },
           "constraints": {
             "type": "array",
-            "description": "Technical constraints or requirements",
+            "description": "Technical constraints or requirements. At most 50 entries and 4,000 characters summed over the entries; more answers 413.",
+            "maxItems": 50,
             "items": {
               "type": "string"
             },
@@ -907,7 +911,8 @@
           },
           "targetUsers": {
             "type": "array",
-            "description": "Target user groups",
+            "description": "Target user groups. At most 30 entries and 2,000 characters summed over the entries; more answers 413.",
+            "maxItems": 30,
             "items": {
               "type": "string"
             },

@@ -20,7 +20,7 @@ import { runPostScaffoldReview } from "@/lib/post-scaffold-review";
 import { runCommand } from "@/lib/subprocess";
 import { internalErrorDetails, UserFacingError } from "@/lib/server-error";
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
-import { GENERATE_MAX_BODY_BYTES, MIDDLEWARE_BODY_CLONE_LIMIT_BYTES } from "@/lib/limits";
+import { GENERATE_MAX_BODY_BYTES, MIDDLEWARE_BODY_CLONE_LIMIT_BYTES, generateTextLimitError } from "@/lib/limits";
 import { readGithubPat } from "@/lib/github-pat";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
@@ -168,6 +168,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { ok: false, error: "Missing required fields: projectName, summary" },
         { status: 400 }
+      );
+    }
+
+    // Cap the text fields that reach the paid prompt, before the PAT
+    // lookup, mkdir and any AI or planforge call (lib/limits.ts). The
+    // finally below releases the reserved slot.
+    const textError = generateTextLimitError(input);
+    if (textError) {
+      return NextResponse.json(
+        { ok: false, error: "Text fields exceed the size limits", details: textError },
+        { status: 413 }
       );
     }
 

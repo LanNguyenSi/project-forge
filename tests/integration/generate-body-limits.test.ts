@@ -86,13 +86,23 @@ import { buildPlanforgeInput } from "@/lib/planforge-orchestrator";
 import { writeAttachmentsToScaffold } from "@/lib/scaffold-attachments";
 import { POST as generate } from "@/app/api/generate/route";
 import { POST as v1Generate } from "@/app/api/v1/generate/route";
-import { GENERATE_MAX_BODY_BYTES, MAX_ATTACHMENT_CHARS } from "@/lib/limits";
+import { POST as createProject } from "@/app/api/v1/projects/route";
+import { reserveUsage, releaseUsage } from "@/lib/db";
+import {
+  GENERATE_FEATURES_MAX_CHARS,
+  GENERATE_FEATURES_MAX_ITEMS,
+  GENERATE_MAX_BODY_BYTES,
+  GENERATE_SUMMARY_MAX_CHARS,
+  MAX_ATTACHMENT_CHARS,
+} from "@/lib/limits";
 
 const mGetSession = vi.mocked(getServerSession);
 const mValidateToken = vi.mocked(validateApiToken);
 const mBuildPlanforgeInput = vi.mocked(buildPlanforgeInput);
 const mWriteAttachments = vi.mocked(writeAttachmentsToScaffold);
 const mMkdir = vi.mocked(mkdirImported);
+const mReserve = vi.mocked(reserveUsage);
+const mRelease = vi.mocked(releaseUsage);
 
 const AUTHED_SESSION = { user: { id: "user-1", email: "u@test.com" } };
 const TOKEN_RECORD = { id: "tok-1", userId: "user-1", user: { githubPat: "ghp_x" } };
@@ -211,7 +221,7 @@ describe("POST /api/generate body & attachment caps", () => {
     delete process.env.PLANFORGE_SERVICE_TOKEN;
     const body = {
       projectName: "my-proj",
-      summary: "\u0001".repeat(20_000),
+      summary: "\u0001".repeat(GENERATE_SUMMARY_MAX_CHARS),
       attachments: [attachment(MAX_ATTACHMENT_CHARS, "doc.md", "\u0001")],
     };
     const wireBytes = new TextEncoder().encode(JSON.stringify(body)).byteLength;
@@ -275,7 +285,7 @@ describe("POST /api/v1/generate body & attachment caps", () => {
     delete process.env.PLANFORGE_SERVICE_TOKEN;
     const body = {
       projectName: "my-proj",
-      summary: "\u0001".repeat(20_000),
+      summary: "\u0001".repeat(GENERATE_SUMMARY_MAX_CHARS),
       attachments: [attachment(MAX_ATTACHMENT_CHARS, "doc.md", "\u0001")],
     };
     const wireBytes = new TextEncoder().encode(JSON.stringify(body)).byteLength;
@@ -286,5 +296,199 @@ describe("POST /api/v1/generate body & attachment caps", () => {
     expect(res.status).toBe(500);
     const payload = await res.json();
     expect(payload.error).toMatch(/generation failed/i);
+  });
+});
+
+describe("text field caps on the paid-AI routes", () => {
+  const WEB = "http://test/api/generate";
+
+  function v1Req(url: string, body: unknown): NextRequest {
+    return new NextRequest(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": "pf_test" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  const routes = [
+    {
+      name: "POST /api/generate",
+      call: (body: unknown) => generate(jsonReq(WEB, body)),
+      failure: /failed to generate/i,
+    },
+    {
+      name: "POST /api/v1/generate",
+      call: (body: unknown) => v1Generate(v1Req("http://test/api/v1/generate", body)),
+      failure: /generation failed/i,
+    },
+  ];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mGetSession.mockResolvedValue(AUTHED_SESSION as never);
+    mValidateToken.mockResolvedValue(TOKEN_RECORD as never);
+    delete process.env.PLANFORGE_URL;
+    delete process.env.PLANFORGE_SERVICE_TOKEN;
+  });
+
+  for (const route of routes) {
+    describe(route.name, () => {
+      it("413 on a summary at cap+1, before mkdir, buildPlanforgeInput and any fetch", async () => {
+        const fetchSpy = vi.spyOn(globalThis, "fetch");
+        try {
+          const res = await route.call({
+            projectName: "my-proj",
+            summary: "x".repeat(GENERATE_SUMMARY_MAX_CHARS + 1),
+          });
+          expect(res.status).toBe(413);
+          const body = await res.json();
+          expect(body.ok).toBe(false);
+          expect(body.error).toBe("Text fields exceed the size limits");
+          expect(body.details).toMatch(/summary is 4,001 chars; limit is 4,000/);
+          expect(mMkdir).not.toHaveBeenCalled();
+          expect(mBuildPlanforgeInput).not.toHaveBeenCalled();
+          expect(fetchSpy).not.toHaveBeenCalled();
+        } finally {
+          fetchSpy.mockRestore();
+        }
+      });
+
+      it("passes the gate with a summary at the cap (pipeline answers its own 500)", async () => {
+        const res = await route.call({
+          projectName: "my-proj",
+          summary: "x".repeat(GENERATE_SUMMARY_MAX_CHARS),
+        });
+        expect(res.status).toBe(500);
+        expect((await res.json()).error).toMatch(route.failure);
+        expect(mMkdir).toHaveBeenCalledOnce();
+      });
+
+      it("413 on a features array over the item count", async () => {
+        const res = await route.call({
+          projectName: "my-proj",
+          summary: "A test",
+          features: Array.from({ length: GENERATE_FEATURES_MAX_ITEMS + 1 }, () => "f"),
+        });
+        expect(res.status).toBe(413);
+        expect((await res.json()).details).toMatch(/features has 101 items; limit is 100/);
+        expect(mMkdir).not.toHaveBeenCalled();
+        expect(mBuildPlanforgeInput).not.toHaveBeenCalled();
+      });
+
+      it("413 on features summed over the entries above the char cap, each entry small", async () => {
+        const res = await route.call({
+          projectName: "my-proj",
+          summary: "A test",
+          features: Array.from({ length: 81 }, () => "x".repeat(100)),
+        });
+        expect(res.status).toBe(413);
+        expect((await res.json()).details).toMatch(/features total 8,100 chars; limit is 8,000/);
+        expect(mMkdir).not.toHaveBeenCalled();
+      });
+
+      it("413 on a field of the wrong type", async () => {
+        const res = await route.call({ projectName: "my-proj", summary: "A test", features: "one" });
+        expect(res.status).toBe(413);
+        expect((await res.json()).details).toMatch(/features must be an array of strings/);
+        expect(mMkdir).not.toHaveBeenCalled();
+      });
+
+      it("reports the first field in the fixed order when two are over", async () => {
+        const res = await route.call({
+          projectName: "my-proj",
+          summary: "x".repeat(GENERATE_SUMMARY_MAX_CHARS + 1),
+          features: Array.from({ length: GENERATE_FEATURES_MAX_ITEMS + 1 }, () => "f"),
+        });
+        expect(res.status).toBe(413);
+        expect((await res.json()).details).toMatch(/^summary /);
+      });
+    });
+  }
+
+  it("features at the item cap and at the char cap pass the gate", async () => {
+    const res = await generate(
+      jsonReq(WEB, {
+        projectName: "my-proj",
+        summary: "A test",
+        features: Array.from({ length: GENERATE_FEATURES_MAX_ITEMS }, () =>
+          "x".repeat(GENERATE_FEATURES_MAX_CHARS / GENERATE_FEATURES_MAX_ITEMS)
+        ),
+      })
+    );
+    expect(res.status).toBe(500);
+    expect(mMkdir).toHaveBeenCalledOnce();
+  });
+
+  it("POST /api/generate forwards exactly the five known fields, dropping unknown keys", async () => {
+    process.env.PLANFORGE_URL = "http://planforge:8223";
+    process.env.PLANFORGE_SERVICE_TOKEN = "svc-token";
+    await generate(
+      jsonReq(WEB, {
+        projectName: "my-proj",
+        summary: "A test",
+        features: ["a"],
+        constraints: ["b"],
+        targetUsers: ["c"],
+        injected: "x".repeat(1000),
+        attachments: [],
+      })
+    );
+    expect(mBuildPlanforgeInput).toHaveBeenCalledOnce();
+    const [source] = mBuildPlanforgeInput.mock.calls[0];
+    expect(Object.keys(source as object).sort()).toEqual(
+      ["constraints", "features", "projectName", "summary", "targetUsers"]
+    );
+    expect(source).toEqual({
+      projectName: "my-proj",
+      summary: "A test",
+      features: ["a"],
+      constraints: ["b"],
+      targetUsers: ["c"],
+    });
+  });
+
+  describe("POST /api/v1/projects", () => {
+    function projectsReq(body: unknown): NextRequest {
+      return v1Req("http://test/api/v1/projects", body);
+    }
+
+    beforeEach(() => {
+      mReserve.mockResolvedValue({ allowed: true, used: 1, reservationId: "res-1" } as never);
+    });
+
+    it("413 on a summary at cap+1, before mkdir and any pipeline call, and releases the slot", async () => {
+      const res = await createProject(
+        projectsReq({ projectName: "my-proj", summary: "x".repeat(GENERATE_SUMMARY_MAX_CHARS + 1) })
+      );
+      expect(res.status).toBe(413);
+      const body = await res.json();
+      expect(body.error).toBe("Text fields exceed the size limits");
+      expect(body.details).toMatch(/summary is 4,001 chars/);
+      expect(mMkdir).not.toHaveBeenCalled();
+      expect(mBuildPlanforgeInput).not.toHaveBeenCalled();
+      expect(mRelease).toHaveBeenCalledWith("res-1");
+    });
+
+    it("413 on a constraints array over the item count", async () => {
+      const res = await createProject(
+        projectsReq({
+          projectName: "my-proj",
+          summary: "A test",
+          constraints: Array.from({ length: 51 }, () => "c"),
+        })
+      );
+      expect(res.status).toBe(413);
+      expect((await res.json()).details).toMatch(/constraints has 51 items; limit is 50/);
+      expect(mMkdir).not.toHaveBeenCalled();
+      expect(mRelease).toHaveBeenCalledWith("res-1");
+    });
+
+    it("a summary at the cap passes the gate and reaches the session dir", async () => {
+      const res = await createProject(
+        projectsReq({ projectName: "my-proj", summary: "x".repeat(GENERATE_SUMMARY_MAX_CHARS) })
+      );
+      expect(res.status).not.toBe(413);
+      expect(mMkdir).toHaveBeenCalledOnce();
+    });
   });
 });

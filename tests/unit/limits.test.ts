@@ -1,14 +1,26 @@
+import * as fs from "fs";
+import * as path from "path";
 import { describe, expect, it } from "vitest";
 import {
   AI_ASSIST_MAX_BODY_BYTES,
   DEFAULT_MAX_BODY_BYTES,
   FILE_MODE_MAX_CHARS,
+  GENERATE_CONSTRAINTS_MAX_CHARS,
+  GENERATE_CONSTRAINTS_MAX_ITEMS,
+  GENERATE_FEATURES_MAX_CHARS,
+  GENERATE_FEATURES_MAX_ITEMS,
   GENERATE_MAX_BODY_BYTES,
+  GENERATE_PROJECT_NAME_MAX_CHARS,
+  GENERATE_SUMMARY_MAX_CHARS,
+  GENERATE_TARGET_USERS_MAX_CHARS,
+  GENERATE_TARGET_USERS_MAX_ITEMS,
+  GENERATE_TEXT_BUDGET_CHARS,
   MAX_ATTACHMENT_CHARS,
   MAX_ATTACHMENT_TOTAL_CHARS,
   MAX_ATTACHMENTS,
   PROMPT_MODE_MAX_CHARS,
   attachmentLimitError,
+  generateTextLimitError,
 } from "@/lib/limits";
 
 function attachment(chars: number, name = "doc.md") {
@@ -85,5 +97,123 @@ describe("attachmentLimitError", () => {
   it("treats a missing or non-string inlineText as empty", () => {
     expect(attachmentLimitError([{ name: "a.md", mimeType: "text/markdown", tier: "text" }])).toBeNull();
     expect(attachmentLimitError([{ name: "a.md", mimeType: "text/markdown", tier: "text", inlineText: 42 }])).toBeNull();
+  });
+});
+
+describe("generateTextLimitError", () => {
+  const base = { projectName: "my-proj", summary: "A test" };
+
+  it("pins the caps and keeps their sum inside the text budget", () => {
+    expect(GENERATE_PROJECT_NAME_MAX_CHARS).toBe(100);
+    expect(GENERATE_SUMMARY_MAX_CHARS).toBe(4_000);
+    expect([GENERATE_FEATURES_MAX_CHARS, GENERATE_FEATURES_MAX_ITEMS]).toEqual([8_000, 100]);
+    expect([GENERATE_CONSTRAINTS_MAX_CHARS, GENERATE_CONSTRAINTS_MAX_ITEMS]).toEqual([4_000, 50]);
+    expect([GENERATE_TARGET_USERS_MAX_CHARS, GENERATE_TARGET_USERS_MAX_ITEMS]).toEqual([2_000, 30]);
+    const sum =
+      GENERATE_PROJECT_NAME_MAX_CHARS +
+      GENERATE_SUMMARY_MAX_CHARS +
+      GENERATE_FEATURES_MAX_CHARS +
+      GENERATE_CONSTRAINTS_MAX_CHARS +
+      GENERATE_TARGET_USERS_MAX_CHARS;
+    expect(sum).toBeLessThanOrEqual(GENERATE_TEXT_BUDGET_CHARS);
+  });
+
+  it("passes non-objects and a body with only the required fields", () => {
+    expect(generateTextLimitError(null)).toBeNull();
+    expect(generateTextLimitError("x")).toBeNull();
+    expect(generateTextLimitError(base)).toBeNull();
+  });
+
+  it("treats absent, null and empty optional arrays as passing", () => {
+    expect(generateTextLimitError({ ...base, features: undefined })).toBeNull();
+    expect(generateTextLimitError({ ...base, features: null, constraints: [], targetUsers: [] })).toBeNull();
+    expect(generateTextLimitError({ ...base, summary: "" })).toBeNull();
+  });
+
+  it.each([
+    ["projectName", GENERATE_PROJECT_NAME_MAX_CHARS],
+    ["summary", GENERATE_SUMMARY_MAX_CHARS],
+  ])("%s: at the cap passes, cap+1 fails", (field, cap) => {
+    expect(generateTextLimitError({ ...base, [field]: "x".repeat(cap) })).toBeNull();
+    expect(generateTextLimitError({ ...base, [field]: "x".repeat(cap + 1) })).toMatch(
+      new RegExp(`^${field} is `)
+    );
+  });
+
+  it.each([
+    ["features", GENERATE_FEATURES_MAX_ITEMS, GENERATE_FEATURES_MAX_CHARS],
+    ["constraints", GENERATE_CONSTRAINTS_MAX_ITEMS, GENERATE_CONSTRAINTS_MAX_CHARS],
+    ["targetUsers", GENERATE_TARGET_USERS_MAX_ITEMS, GENERATE_TARGET_USERS_MAX_CHARS],
+  ])("%s: item count and summed chars at the cap pass, +1 fails", (field, maxItems, maxChars) => {
+    // Items at the max, one char each: inside the char cap.
+    expect(generateTextLimitError({ ...base, [field]: Array.from({ length: maxItems }, () => "x") })).toBeNull();
+    expect(generateTextLimitError({ ...base, [field]: Array.from({ length: maxItems + 1 }, () => "x") })).toMatch(
+      new RegExp(`^${field} has `)
+    );
+
+    // Summed chars exactly at the cap across a few entries pass; +1 fails
+    // although every entry is small (a longest-entry check would pass).
+    const per = Math.floor(maxChars / 4);
+    const atCap = [per, per, per, maxChars - 3 * per].map((n) => "x".repeat(n));
+    expect(generateTextLimitError({ ...base, [field]: atCap })).toBeNull();
+    expect(generateTextLimitError({ ...base, [field]: [...atCap, "x"] })).toMatch(
+      new RegExp(`^${field} total ${(maxChars + 1).toLocaleString("en-US")} chars`)
+    );
+
+    // A single entry at the cap passes, cap+1 fails.
+    expect(generateTextLimitError({ ...base, [field]: ["x".repeat(maxChars)] })).toBeNull();
+    expect(generateTextLimitError({ ...base, [field]: ["x".repeat(maxChars + 1)] })).toMatch(/total/);
+  });
+
+  it.each([
+    [{ summary: 1 }, /^summary must be a string/],
+    [{ projectName: 5 }, /^projectName must be a string/],
+    [{ features: "x" }, /^features must be an array of strings/],
+    [{ constraints: { 0: "x" } }, /^constraints must be an array of strings/],
+    [{ features: [1] }, /^features must be an array of strings/],
+    [{ targetUsers: ["ok", null] }, /^targetUsers must be an array of strings/],
+  ])("refuses the wrong type %j", (patch, message) => {
+    expect(generateTextLimitError({ ...base, ...patch })).toMatch(message);
+  });
+
+  it("reports the first violation in the documented field order when several are over", () => {
+    const over = {
+      projectName: "x".repeat(GENERATE_PROJECT_NAME_MAX_CHARS + 1),
+      summary: "x".repeat(GENERATE_SUMMARY_MAX_CHARS + 1),
+      features: Array.from({ length: GENERATE_FEATURES_MAX_ITEMS + 1 }, () => "f"),
+      constraints: Array.from({ length: GENERATE_CONSTRAINTS_MAX_ITEMS + 1 }, () => "c"),
+      targetUsers: Array.from({ length: GENERATE_TARGET_USERS_MAX_ITEMS + 1 }, () => "t"),
+    };
+    expect(generateTextLimitError(over)).toMatch(/^projectName /);
+    const { projectName: _p, ...noName } = over;
+    expect(generateTextLimitError({ ...base, ...noName })).toMatch(/^summary /);
+    const { summary: _s, ...noSummary } = noName;
+    expect(generateTextLimitError({ ...base, ...noSummary })).toMatch(/^features /);
+    const { features: _f, ...noFeatures } = noSummary;
+    expect(generateTextLimitError({ ...base, ...noFeatures })).toMatch(/^constraints /);
+    const { constraints: _c, ...onlyUsers } = noFeatures;
+    expect(generateTextLimitError({ ...base, ...onlyUsers })).toMatch(/^targetUsers /);
+  });
+
+  it("checks the item count before the summed chars within one array", () => {
+    const features = Array.from({ length: GENERATE_FEATURES_MAX_ITEMS + 1 }, () =>
+      "x".repeat(GENERATE_FEATURES_MAX_CHARS)
+    );
+    expect(generateTextLimitError({ ...base, features })).toMatch(/^features has /);
+  });
+});
+
+describe("public/openapi.json ProjectRequest caps", () => {
+  const spec = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../public/openapi.json"), "utf-8")
+  ) as { components: { schemas: { ProjectRequest: { properties: Record<string, { maxLength?: number; maxItems?: number }> } } } };
+  const props = spec.components.schemas.ProjectRequest.properties;
+
+  it("carries maxLength and maxItems equal to the constants", () => {
+    expect(props.projectName.maxLength).toBe(GENERATE_PROJECT_NAME_MAX_CHARS);
+    expect(props.summary.maxLength).toBe(GENERATE_SUMMARY_MAX_CHARS);
+    expect(props.features.maxItems).toBe(GENERATE_FEATURES_MAX_ITEMS);
+    expect(props.constraints.maxItems).toBe(GENERATE_CONSTRAINTS_MAX_ITEMS);
+    expect(props.targetUsers.maxItems).toBe(GENERATE_TARGET_USERS_MAX_ITEMS);
   });
 });
