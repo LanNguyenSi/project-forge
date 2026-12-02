@@ -65,11 +65,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: docker build -t "$IMAGE" .
-      - name: Image carries the start script, the migrations and sqlite3
-        # The container CMD runs scripts/start.sh, which needs all three.
+      - name: Image carries the start script, the migrations, sqlite3 and a loadable next.config.mjs
+        # The container CMD runs scripts/start.sh, which needs the first three;
+        # `next start` reads next.config.mjs, and the load check fails unless
+        # the middleware body clone limit is a positive number.
         run: >-
           docker run --rm --entrypoint sh "$IMAGE" -c
-          'sqlite3 --version && test -f scripts/start.sh && test -f prisma/migrations/migration_lock.toml && node_modules/.bin/prisma --version'
+          'sqlite3 --version && test -f scripts/start.sh && test -f prisma/migrations/migration_lock.toml && node_modules/.bin/prisma --version && test -f next.config.mjs && node --input-type=module -e "const c=(await import(\"./next.config.mjs\")).default; const n=c.experimental&&c.experimental.middlewareClientMaxBodySize; if(!(typeof n===\"number\"&&n>0)) process.exit(1)"'
       - name: Image starts and answers /api/health
         # Runs the image the way production does (the container CMD, so
         # scripts/start.sh migrates a fresh SQLite file on a tmpfs first, then
