@@ -15,10 +15,8 @@ starter files. Planning and scaffolding come from
 
 ## Overview
 
-You describe a project in a form, project-forge asks the agent-planforge HTTP
-service to plan and scaffold it, you review the generated tasks and file
-tree, and on confirmation it creates a GitHub repository with the scaffold
-pushed. AI is optional: without it, project-forge uses deterministic intake
+project-forge calls the agent-planforge HTTP service for the plan and the
+scaffold, and creates the repository only after you confirm. AI is optional: without it, project-forge uses deterministic intake
 mapping plus agent-planforge heuristics; with a local or hosted AI provider
 configured, it also enriches intake and reviews scaffold fit server-side.
 The same flow is exposed as a token-authenticated REST API so agents can
