@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFile, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import { createRequire } from "node:module";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -439,5 +440,63 @@ describe(".github/workflows/ci.yml docker-build image check", () => {
     expect(check).toMatch(/import\(\\"\.\/next\.config\.mjs\\"\)/);
     expect(check).toMatch(/middlewareClientMaxBodySize/);
     expect(check).toMatch(/process\.exit\(1\)/);
+  });
+});
+
+describe("docker-build image check: the config load script", () => {
+  const job =
+    /^ {2}docker-build:\n([\s\S]*?)(?=^ {2}[\w-]+:\n|(?![\s\S]))/m.exec(read(".github/workflows/ci.yml"))?.[1] ?? "";
+  const check = /- name: Image carries[^\n]*\n([\s\S]*?)(?=^ {6}- name: )/m.exec(job)?.[1] ?? "";
+  // The single-quoted command handed to `sh -c` in the container.
+  const command = /-c\n\s+'([\s\S]*)'\n$/.exec(check)?.[1] ?? "";
+  const script = (/node --input-type=module -e "(.*)"$/.exec(command)?.[1] ?? "").replace(/\\"/g, '"');
+
+  it("extracts the command and the script", () => {
+    expect(command).toMatch(/^sqlite3 --version && /);
+    expect(script).toMatch(/middlewareClientMaxBodySize/);
+  });
+
+  it("joins every check with && so one failing check fails the step", () => {
+    const parts = command.replace(/ -e ".*"$/, "").split(" && ");
+    expect(parts).toEqual([
+      "sqlite3 --version",
+      "test -f scripts/start.sh",
+      "test -f prisma/migrations/migration_lock.toml",
+      "node_modules/.bin/prisma --version",
+      "test -f next.config.mjs",
+      "node --input-type=module",
+    ]);
+    expect(command).not.toMatch(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/);
+  });
+
+  const tmpRoot = mkdtempSync(path.join(os.tmpdir(), "forge-config-load-"));
+  afterAll(() => rmSync(tmpRoot, { recursive: true, force: true }));
+
+  const run = (name: string, config: string) => {
+    const dir = path.join(tmpRoot, name);
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, "next.config.mjs"), config);
+    return spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, timeout: 20_000 });
+  };
+
+  it("exits 0 for a positive middlewareClientMaxBodySize", () => {
+    expect(run("valid", "export default { experimental: { middlewareClientMaxBodySize: 602736 } };").status).toBe(0);
+  });
+
+  it.each([
+    ["no-experimental", "export default {};"],
+    ["no-key", "export default { experimental: {} };"],
+    ["zero", "export default { experimental: { middlewareClientMaxBodySize: 0 } };"],
+    ["negative", "export default { experimental: { middlewareClientMaxBodySize: -1 } };"],
+    ["string", 'export default { experimental: { middlewareClientMaxBodySize: "602736" } };'],
+    ["syntax-error", "export default {"],
+  ])("exits non-zero for %s", (name, config) => {
+    expect(run(name, config).status).not.toBe(0);
+  });
+
+  it("exits non-zero when next.config.mjs is missing", () => {
+    const dir = path.join(tmpRoot, "missing");
+    mkdirSync(dir);
+    expect(spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, timeout: 20_000 }).status).not.toBe(0);
   });
 });
