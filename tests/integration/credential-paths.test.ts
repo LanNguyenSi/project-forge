@@ -40,6 +40,7 @@ const INVENTORY: Record<string, Entry> = {
   "app/api/v1/projects/route.ts": { how: "api-token", why: "pushes with the githubPat of the user row validateApiToken returned" },
   "app/api/v1/preview/route.ts": { how: "no-credential", why: "API token, reads no credential" },
   "app/api/v1/generate/route.ts": { how: "no-credential", why: "API token, reads no credential" },
+  "app/api/v1/ai-assist/route.ts": { how: "no-credential", why: "API token, magic fill; passes the token owner's user id to the shared handler, reads no credential" },
   "app/api/dashboard/pat/route.ts": { how: "session-cutoff", why: "GET reads the cutoff with the token, POST carries it in the update WHERE" },
   "app/api/dashboard/tokens/route.ts": { how: "session-cutoff", why: "re-reads the cutoff after creating a token and revokes it when stale" },
   "app/api/publish/route.ts": { how: "session-cutoff", why: "cutoff from the row read that supplies the token" },

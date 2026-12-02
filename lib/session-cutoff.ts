@@ -25,8 +25,8 @@
  *                                  user row read after the token row
  *   app/api/v1/publish             API token, via validateApiToken, which
  *   app/api/v1/projects            returns the user row it checked
- *   app/api/v1/preview, generate   API token, via validateApiToken; no
- *                                  credential is read or used
+ *   app/api/v1/preview, generate,  API token, via validateApiToken; no
+ *   ai-assist                      credential is read or used
  *   app/api/dashboard/pat GET      session; cutoff in the same read as the token
  *   app/api/dashboard/pat POST     session; cutoff in the WHERE of the update
  *   app/api/dashboard/tokens POST  session; cutoff re-read after the create,
