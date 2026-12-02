@@ -250,27 +250,30 @@ describe("POST /api/v1/ai-assist modes and validation", () => {
     expect(res.status).toBe(413);
     const body = await res.json();
     expect(body).toMatchObject({ ok: false, error: "fileContent exceeds size limit" });
-    expect(body.details).toMatch(/50,001/);
+    expect(body.details).toContain(`${(FILE_MODE_MAX_CHARS + 1).toLocaleString()} chars`);
     expect(mGenerate).not.toHaveBeenCalled();
   });
 
   it("answers a provider failure with the scrubbed 500 body", async () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    mGenerate.mockRejectedValueOnce(new Error("upstream at /srv/app/secret.ts ghp_leakedToken123"));
-    const res = await v1Post(post({ prompt: "a todo app" }, "pf_one"));
-    expect(res.status).toBe(500);
-    const body = await res.json();
-    expect(body.ok).toBe(false);
-    expect(body.error).toBe("AI assist failed");
-    expect(body.details).toMatch(/^An internal error occurred\. Reference: [0-9a-f]{8}$/);
-    expect(JSON.stringify(body)).not.toContain("ghp_");
-    expect(JSON.stringify(body)).not.toContain("secret.ts");
-    quiet.mockRestore();
+    try {
+      mGenerate.mockRejectedValueOnce(new Error("upstream at /srv/app/secret.ts ghp_leakedToken123"));
+      const res = await v1Post(post({ prompt: "a todo app" }, "pf_one"));
+      expect(res.status).toBe(500);
+      const body = await res.json();
+      expect(body.ok).toBe(false);
+      expect(body.error).toBe("AI assist failed");
+      expect(body.details).toMatch(/^An internal error occurred\. Reference: [0-9a-f]{8}$/);
+      expect(JSON.stringify(body)).not.toContain("ghp_");
+      expect(JSON.stringify(body)).not.toContain("secret.ts");
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });
 
 describe("POST /api/v1/ai-assist when token validation fails", () => {
-  it("rejects without reading the body, calling the provider or spending budget", async () => {
+  it("rejects without calling the provider or spending budget", async () => {
     mValidate.mockRejectedValueOnce(new Error("database unavailable"));
     await expect(v1Post(post({ prompt: "a todo app" }, "pf_one"))).rejects.toThrow("database unavailable");
     expect(mGenerate).not.toHaveBeenCalled();
