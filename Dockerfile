@@ -37,6 +37,12 @@ COPY --from=builder /app/.next ./.next
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=builder /app/package.json ./package.json
 COPY --from=builder /app/prisma ./prisma
+# `next start` reads next.config.mjs at start, not only `next build`: the
+# runtime options (experimental.middlewareClientMaxBodySize, the request
+# body clone limit; the response headers) come from this file, so without it
+# the server runs on Next defaults (a 10 MiB clone limit). Copied from the
+# builder so the image runs the config it was built with.
+COPY --from=builder /app/next.config.mjs ./next.config.mjs
 COPY scripts/start.sh ./scripts/start.sh
 COPY --from=builder /app/public ./public
 EXPOSE 3000

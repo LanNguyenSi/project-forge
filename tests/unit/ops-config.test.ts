@@ -404,3 +404,40 @@ describe("docs/deployment.md restore procedure", () => {
     expect(section).toMatch(/CREATE TABLE _write_check/);
   });
 });
+
+describe("Dockerfile runner stage carries next.config.mjs", () => {
+  // `next start` reads next.config.mjs at start; without it the server runs on
+  // Next defaults (a 10 MiB middleware body clone limit).
+  const runner = /^FROM [^\n]* AS runner\n([\s\S]*)$/m.exec(read("Dockerfile"))?.[1] ?? "";
+
+  it("captures the runner stage", () => {
+    expect(runner).toMatch(/^CMD /m);
+    expect(runner).not.toMatch(/AS builder/);
+  });
+
+  it("copies next.config.mjs from the builder into the working directory", () => {
+    expect(runner).toMatch(/^COPY --from=builder \/app\/next\.config\.mjs \.\/next\.config\.mjs$/m);
+  });
+});
+
+describe(".github/workflows/ci.yml docker-build image check", () => {
+  const job =
+    /^ {2}docker-build:\n([\s\S]*?)(?=^ {2}[\w-]+:\n|(?![\s\S]))/m.exec(read(".github/workflows/ci.yml"))?.[1] ?? "";
+  const check = /- name: Image carries[^\n]*\n([\s\S]*?)(?=^ {6}- name: )/m.exec(job)?.[1] ?? "";
+
+  it("captures the image check step only", () => {
+    expect(check).toMatch(/docker run --rm --entrypoint sh "\$IMAGE" -c/);
+    expect(check).not.toMatch(/\/api\/health/);
+  });
+
+  it("checks that next.config.mjs is in the image", () => {
+    expect(check).toMatch(/test -f next\.config\.mjs/);
+  });
+
+  it("loads next.config.mjs and requires a positive middlewareClientMaxBodySize", () => {
+    expect(check).toMatch(/node --input-type=module -e/);
+    expect(check).toMatch(/import\(\\"\.\/next\.config\.mjs\\"\)/);
+    expect(check).toMatch(/middlewareClientMaxBodySize/);
+    expect(check).toMatch(/process\.exit\(1\)/);
+  });
+});
