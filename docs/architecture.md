@@ -1,5 +1,23 @@
 # Architecture: project-forge
 
+## Contents
+
+- [Overview](#overview)
+- [Principles](#principles)
+- [System Structure](#system-structure)
+- [Key Subsystems](#key-subsystems)
+  - [1. Routing and API surface](#1-routing-and-api-surface)
+  - [2. Generate / preview / publish flow](#2-generate--preview--publish-flow)
+  - [3. The planforge boundary](#3-the-planforge-boundary)
+  - [4. Config loading](#4-config-loading)
+  - [5. Persistence](#5-persistence)
+  - [6. Rate limiting](#6-rate-limiting)
+  - [7. Secret handling](#7-secret-handling)
+  - [8. Authentication surfaces](#8-authentication-surfaces)
+- [CI/CD Architecture](#cicd-architecture)
+- [Testing Strategy](#testing-strategy)
+- [Decisions](#decisions)
+
 ## Overview
 
 project-forge is a full-stack web application built with **Next.js 15** (App
