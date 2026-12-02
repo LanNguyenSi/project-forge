@@ -889,6 +889,32 @@ directory yourself:
 15 4 * * * cd '/path/to/project-forge' && FORGE_BACKUP_DIR='/var/backups/project-forge' sh ./scripts/backup.sh --check-fresh 2 >> '/var/backups/project-forge/cron.log' 2>&1
 ```
 
+**Log rotation.** `make install-cron` does not rotate the log: it only creates
+and touches it, and every run appends, so the file grows until the disk fills
+or someone truncates it by hand. Rotation is the host's job, and it needs no
+reload and no `copytruncate`, because every cron entry opens the log with
+`>>` afresh: once the file is renamed, the next run creates a new one.
+Logrotate (driven by its own daily cron/systemd timer) gives the file a
+bounded size; a snippet such as `/etc/logrotate.d/project-forge-cron` keeps
+four weeks of compressed history:
+
+```
+/var/backups/project-forge/cron.log {
+    weekly
+    rotate 4
+    compress
+    missingok
+    notifempty
+}
+```
+
+The path is the default log (`$FORGE_BACKUP_DIR/cron.log`); when
+`FORGE_BACKUP_LOG` points somewhere else, rotate that file instead (it is
+still a single file: all three entries share it). `compress` cuts the kept
+history, which is mostly repeated output, to a fraction of its size, and
+`missingok` plus `notifempty` keep the rotation quiet on a host whose cron
+block was removed with `make install-cron ARGS=--remove`.
+
 Whether backups still run: after every successful, verified backup
 `backup.sh` replaces `$FORGE_BACKUP_DIR/.last-success` (temporary file, then
 `mv`) with one line, the UTC time and the file name of that backup. A failed
