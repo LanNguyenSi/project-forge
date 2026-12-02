@@ -654,6 +654,330 @@
         }
       }
     },
+    "/api/v1/ai-assist": {
+      "get": {
+        "summary": "Read the AI magic-fill capabilities",
+        "description": "Reports whether an AI provider is configured and which provider and model are in use, so a server-to-server caller (which has no NextAuth session) can decide whether to call POST /api/v1/ai-assist. Returns the same payload as the session-authenticated GET /api/ai-assist the web form uses. Unmetered.",
+        "operationId": "getAiAssistCapabilities",
+        "tags": [
+          "AI assist"
+        ],
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The configured provider, model and feature flags",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "Whether an AI provider is configured"
+                    },
+                    "provider": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "model": {
+                      "type": "string",
+                      "nullable": true
+                    },
+                    "features": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "enabled": true,
+                  "provider": "local",
+                  "model": "qwen-local",
+                  "features": {
+                    "magicFill": true,
+                    "intakeEnrichment": true,
+                    "postScaffoldReview": true
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "missingKey": {
+                    "summary": "Missing API key",
+                    "value": {
+                      "ok": false,
+                      "error": "Missing X-API-Key header"
+                    }
+                  },
+                  "invalidKey": {
+                    "summary": "Invalid API key",
+                    "value": {
+                      "ok": false,
+                      "error": "Invalid or revoked API token"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Extract a project specification from a prompt or document (magic fill)",
+        "description": "Runs the AI provider once and returns a structured project specification, either from free text (mode=prompt, default) or from an uploaded document (mode=file). Counts against the per-user magic-fill budget: 60 calls per hour shared with the web form's session-authenticated POST /api/ai-assist and across all of the user's API tokens; the window starts at the user's first counted call and a call that fails authentication or validation (401, 400, 413) is not counted. The counter is per server process and resets on restart.",
+        "operationId": "aiAssistMagicFill",
+        "tags": [
+          "AI assist"
+        ],
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "prompt",
+                      "file"
+                    ],
+                    "default": "prompt"
+                  },
+                  "prompt": {
+                    "type": "string",
+                    "description": "mode=prompt only. Up to 10,000 characters."
+                  },
+                  "fileContent": {
+                    "type": "string",
+                    "description": "mode=file only. Up to 50,000 characters."
+                  },
+                  "fileName": {
+                    "type": "string",
+                    "description": "mode=file only. Newlines are stripped; truncated to 200 characters."
+                  }
+                }
+              },
+              "examples": {
+                "prompt": {
+                  "summary": "Prompt mode",
+                  "value": {
+                    "prompt": "A todo app with React that syncs across devices"
+                  }
+                },
+                "file": {
+                  "summary": "File mode",
+                  "value": {
+                    "mode": "file",
+                    "fileName": "arc42.md",
+                    "fileContent": "# Architecture\nWe use PostgreSQL."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Extracted project specification",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "example": {
+                  "ok": true,
+                  "data": {
+                    "projectName": "todo-sync-app",
+                    "summary": "A cross-device task management application.",
+                    "features": [
+                      "Task CRUD operations",
+                      "Real-time sync"
+                    ],
+                    "constraints": [
+                      "Use TypeScript"
+                    ],
+                    "targetUsers": [
+                      "developers"
+                    ]
+                  },
+                  "provider": "local",
+                  "model": "qwen-local"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request - missing prompt or fileContent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "missingPrompt": {
+                    "summary": "Empty prompt",
+                    "value": {
+                      "ok": false,
+                      "error": "Prompt is required"
+                    }
+                  },
+                  "missingFileContent": {
+                    "summary": "Empty fileContent",
+                    "value": {
+                      "ok": false,
+                      "error": "fileContent is required for mode=file"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing API key (checked before the body is read)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "missingKey": {
+                    "summary": "Missing API key",
+                    "value": {
+                      "ok": false,
+                      "error": "Missing X-API-Key header"
+                    }
+                  },
+                  "invalidKey": {
+                    "summary": "Invalid API key",
+                    "value": {
+                      "ok": false,
+                      "error": "Invalid or revoked API token"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload too large - request body over the 361,712 byte cap, prompt over 10,000 characters, or fileContent over 50,000 characters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "bodyTooLarge": {
+                    "summary": "Request body over the byte cap",
+                    "value": {
+                      "ok": false,
+                      "error": "Request body too large",
+                      "details": "limit is 361,712 bytes"
+                    }
+                  },
+                  "promptTooLong": {
+                    "summary": "Prompt over its cap",
+                    "value": {
+                      "ok": false,
+                      "error": "prompt exceeds size limit",
+                      "details": "10,001 chars; limit is 10,000"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many magic-fill requests. Each user may make 60 per hour, counted across all of the user's API tokens and the web form's POST /api/ai-assist; the window starts at the first counted call and a call that fails validation (400, 401, 413) is not counted. The counter is per server process and resets on restart.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until the user's magic-fill window ends and calls are served again.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "magicFillBudget": {
+                    "summary": "Magic-fill budget used up",
+                    "value": {
+                      "ok": false,
+                      "error": "Too many AI assist requests, try again later",
+                      "details": "60 per hour per user"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error - no provider configured or the provider call failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "examples": {
+                  "noProvider": {
+                    "summary": "No provider configured",
+                    "value": {
+                      "ok": false,
+                      "error": "No AI provider configured"
+                    }
+                  },
+                  "failed": {
+                    "summary": "AI assist failed",
+                    "value": {
+                      "ok": false,
+                      "error": "AI assist failed"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/preview": {
       "get": {
         "summary": "Read back a generated preview session",

@@ -69,6 +69,7 @@ project-forge/
 │   ├── api/                      # Route handlers
 │   │   ├── v1/                   # Public REST API (X-API-Key auth)
 │   │   │   ├── generate/route.ts # Plan + scaffold, return a sessionId
+│   │   │   ├── ai-assist/route.ts # Magic fill for API-key callers (X-API-Key auth)
 │   │   │   ├── preview/route.ts  # Read a previously generated session
 │   │   │   ├── publish/route.ts  # Create GitHub repo from a session
 │   │   │   └── projects/route.ts # GET list / DELETE / POST one-shot create
@@ -237,8 +238,11 @@ long ago and is deleted, for every user, by the next `reserveUsage` before its
 quota check. The atomicity relies on
 SQLite serializing writers. It is consumed only by the publish path
 (`app/api/v1/publish`) and the one-shot `POST /api/v1/projects`; `preview`
-and the list/delete endpoints are unmetered. The paid generation routes have a
-separate per-user hourly budget in process memory (`lib/generate-rate-limit.ts`).
+and the list/delete endpoints are unmetered. The paid generate routes share a
+20-calls-per-hour per-user budget and the magic-fill routes (the web form's
+`POST /api/ai-assist` and the API-key `POST /api/v1/ai-assist`) share a separate
+60-calls-per-hour one, both keyed by the user id and held in process memory
+(`lib/generate-rate-limit.ts`).
 
 Failed credentials sign-ins are limited separately by `lib/signin-rate-limit.ts`:
 per submitted email and per client address, with counters in process memory (per

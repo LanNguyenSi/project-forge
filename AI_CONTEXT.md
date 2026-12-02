@@ -28,6 +28,7 @@ project-forge/
 │   ├── api/                      # API routes
 │   │   ├── v1/                   # Public REST API (X-API-Key auth)
 │   │   │   ├── generate/route.ts # Plan + scaffold, returns a sessionId
+│   │   │   ├── ai-assist/route.ts # Magic fill for API-key callers (X-API-Key auth)
 │   │   │   ├── preview/route.ts  # Read a previously generated session
 │   │   │   ├── publish/route.ts  # Create GitHub repo from a session
 │   │   │   └── projects/route.ts # GET list / DELETE / POST one-shot create
@@ -81,6 +82,7 @@ project-forge/
 │   ├── safe-callback-url.ts      # Keeps the login callbackUrl a same-origin path
 │   ├── session-cutoff.ts         # Stale session/token checks against sessionsValidAfter
 │   ├── ai-provider.ts            # AI provider abstraction (Local/Groq/OpenAI)
+│   ├── ai-assist.ts              # Shared magic-fill logic for /api/ai-assist and /api/v1/ai-assist
 │   ├── planforge-orchestrator.ts # Intake mapping & AI enrichment
 │   ├── planforge-client.ts       # HTTP client for the planforge service (SSE + tarball extract)
 │   ├── planforge-output.ts       # Artifact parsing and path resolution

@@ -13,8 +13,9 @@ exceed the limit, and it is given back when the request fails (a `4xx` or
 `preview`, and the project list and delete endpoints are unmetered.
 Generation has its own per-user budget: 20 calls per hour, counted across
 all of the user's tokens and the web UI and shared by `POST /api/generate`,
-`POST /api/v1/generate` and `POST /api/v1/projects`; the web UI's AI-assist
-(magic fill) has a separate budget of 60 calls per hour. The hour starts at
+`POST /api/v1/generate` and `POST /api/v1/projects`; and AI-assist (magic
+fill) has a separate budget of 60 calls per hour, shared by the web UI's
+`POST /api/ai-assist` and `POST /api/v1/ai-assist`. The hour starts at
 the user's first counted call. A call that fails authentication or validation
 (`401`, `400`, `413`) is not counted; on `POST /api/v1/projects` a missing
 GitHub token is checked after the budget and does count. A counted call is not handed back when
@@ -26,8 +27,8 @@ returned by `GET /api/v1/projects`.
 Request bodies are size-capped: 64 KiB for `publish` and broker
 registration; 601,712 bytes for `generate` and the one-shot create (which
 covers an attachment of up to 50,000 characters, one file, the same limits
-the web UI enforces) and 361,712 bytes for the web UI's own AI-assist
-endpoint. An oversized body answers `413`, also a chunked body
+the web UI enforces) and 361,712 bytes for the AI-assist endpoints
+(`/api/ai-assist` and `/api/v1/ai-assist`). An oversized body answers `413`, also a chunked body
 without a `Content-Length` header; `POST /api/generate`
 and `POST /api/v1/generate` also answer `413` for attachments over the
 per-file, total or count limit before anything is written. Text fields over
@@ -38,7 +39,7 @@ summed over the entries; `constraints` 50 and 4,000; `targetUsers` 30 and
 2,000; `projectName` 100. Characters count at their JSON-escaped width (a quote, a backslash or a control character counts 2 to 6). A field of the wrong type is refused the same way.
 
 The [project-forge.opentriologue.ai/docs](https://project-forge.opentriologue.ai/docs)
-Swagger UI documents the same six v1 operations interactively.
+Swagger UI documents the same eight v1 operations interactively.
 
 ## GitHub publishing
 
@@ -185,6 +186,60 @@ curl -X POST https://project-forge.opentriologue.ai/api/v1/projects \
 
 Returns the same `{ ok, result: { repoUrl, cloneUrl, projectName } }` shape
 as `publish`.
+
+## `GET /api/v1/ai-assist`
+
+Read the AI magic-fill capabilities: whether an AI provider is configured
+and which provider and model are in use, so a server-to-server caller can
+decide whether to call `POST /api/v1/ai-assist`. Same payload as the web
+form's session-authenticated `GET /api/ai-assist`. Unmetered.
+
+```bash
+curl https://project-forge.opentriologue.ai/api/v1/ai-assist \
+  -H "X-API-Key: pf_your_token_here"
+```
+
+**Response:**
+```json
+{
+  "enabled": true,
+  "provider": "local",
+  "model": "qwen-local",
+  "features": { "magicFill": true, "intakeEnrichment": true, "postScaffoldReview": true }
+}
+```
+
+## `POST /api/v1/ai-assist`
+
+Magic fill: one AI call that turns free text (`mode=prompt`, the default)
+or an uploaded document (`mode=file`, `fileContent` up to 50,000 characters)
+into a structured project specification. The API-key variant of the web
+form's `POST /api/ai-assist`, for server-to-server callers such as
+project-pilot that hold the user's forge API token and have no NextAuth
+session. It shares the web form's 60 calls per hour magic-fill budget: a
+prompt from either route of the same user drains one counter, and a call
+over it answers `429` with a `Retry-After` header. Authentication
+(`X-API-Key`) runs before the body is read, so an anonymous caller gets the
+`401` and nothing else. Same `400` (empty prompt or `fileContent`), `413`
+(prompt over 10,000 characters, `fileContent` over 50,000, or the body over
+361,712 bytes) and `500` (no provider configured) answers as the web route.
+
+```bash
+curl -X POST https://project-forge.opentriologue.ai/api/v1/ai-assist \
+  -H "X-API-Key: pf_your_token_here" \
+  -H "Content-Type: application/json" \
+  -d '{ "prompt": "A todo app with React that syncs across devices" }'
+```
+
+**Response:**
+```json
+{
+  "ok": true,
+  "data": { "projectName": "todo-sync-app", "summary": "…", "features": ["…"], "constraints": ["…"], "targetUsers": ["…"] },
+  "provider": "local",
+  "model": "qwen-local"
+}
+```
 
 ## Broker registration
 
