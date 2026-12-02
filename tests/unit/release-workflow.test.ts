@@ -127,12 +127,15 @@ describe("release.yml changelog extraction", () => {
 
   it("does not let one version match a neighbouring version that differs in digit count", () => {
     // The awk pattern is built by string concatenation, so the dots of the
-    // version stay regex wildcards. That does not matter for a `x.y.z` tag:
-    // the pattern is anchored at `## [` and the closing `]` has to follow the
-    // version's length directly, so a neighbouring version either differs at a
-    // position where the pattern demands a literal digit or shifts the `]`
-    // away from where the pattern expects it. Both directions are pinned here
-    // (no false match was found, so the dots are left unescaped).
+    // version stay regex wildcards. The two fixture pairs pin what still keeps
+    // a tag out of its neighbour's section: 1.1.0 and 1.10.0 differ at a
+    // position where the pattern demands a literal digit, so they cannot
+    // collide even with wildcard dots; 1.2.1 and 1.2.10 are identical up to
+    // the extra digit, so the closing `]` of the pattern is the only thing
+    // separating them (without it the tag 1.2.1 prefix-matches the heading
+    // `## [1.2.10]`). Both directions of both pairs are checked, and the
+    // second pair in both heading orders, so a neighbour before or after the
+    // tag's own section is excluded either way.
     const fixture = `${CHANGES}## [1.10.0]\n\n- ten notes\n\n## [1.1.0]\n\n- one notes\n`;
     const low = runExtract("1.1.0", fixture);
     expect(low.status, `${low.stderr}\n${low.stdout}`).toBe(0);
@@ -142,5 +145,23 @@ describe("release.yml changelog extraction", () => {
     expect(high.status, `${high.stderr}\n${high.stdout}`).toBe(0);
     expect(high.notes).toContain("- ten notes");
     expect(high.notes).not.toContain("- one notes");
+    const closeDigits = `${CHANGES}## [1.2.10]\n\n- ten\n\n## [1.2.1]\n\n- one\n`;
+    const lowClose = runExtract("1.2.1", closeDigits);
+    expect(lowClose.status, `${lowClose.stderr}\n${lowClose.stdout}`).toBe(0);
+    expect(lowClose.notes).toContain("- one");
+    expect(lowClose.notes).not.toContain("- ten");
+    const highClose = runExtract("1.2.10", closeDigits);
+    expect(highClose.status, `${highClose.stderr}\n${highClose.stdout}`).toBe(0);
+    expect(highClose.notes).toContain("- ten");
+    expect(highClose.notes).not.toContain("- one");
+    const reversed = `${CHANGES}## [1.2.1]\n\n- one\n\n## [1.2.10]\n\n- ten\n`;
+    const lowReversed = runExtract("1.2.1", reversed);
+    expect(lowReversed.status, `${lowReversed.stderr}\n${lowReversed.stdout}`).toBe(0);
+    expect(lowReversed.notes).toContain("- one");
+    expect(lowReversed.notes).not.toContain("- ten");
+    const highReversed = runExtract("1.2.10", reversed);
+    expect(highReversed.status, `${highReversed.stderr}\n${highReversed.stdout}`).toBe(0);
+    expect(highReversed.notes).toContain("- ten");
+    expect(highReversed.notes).not.toContain("- one");
   });
 });

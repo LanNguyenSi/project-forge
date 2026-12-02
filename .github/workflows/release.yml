@@ -30,7 +30,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           awk '$0 ~ ("^## \\[" ENVIRON["VERSION"] "\\]") {found=1; next} /^## \[/{found=0} found' CHANGELOG.md > release_notes.md
-          grep -q '[^[:space:]]' release_notes.md || { echo "::error::CHANGELOG.md has no non-empty '## [$VERSION]' section; rename '## [Unreleased]' before tagging" >&2; exit 1; }
+          grep -q '[^[:space:]]' release_notes.md || { echo "::error::CHANGELOG.md has no non-empty section for $VERSION; check that a '## [$VERSION]' heading with content exists" >&2; exit 1; }
           echo "Release notes extracted for v$VERSION"
 
       - name: Create GitHub Release
