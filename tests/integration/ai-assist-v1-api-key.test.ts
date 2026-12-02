@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { AI_ASSIST_MAX_BODY_BYTES, PROMPT_MODE_MAX_CHARS } from "@/lib/limits";
+import { AI_ASSIST_MAX_BODY_BYTES, FILE_MODE_MAX_CHARS, PROMPT_MODE_MAX_CHARS } from "@/lib/limits";
 
 /**
  * Route-level tests for the API-key variant of the AI assist route:
@@ -234,6 +234,52 @@ describe("POST /api/v1/ai-assist modes and validation", () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ ok: false, error: "No AI provider configured" });
     expect(mGenerate).not.toHaveBeenCalled();
+  });
+
+  it("rejects file mode with empty fileContent with 400 (same body as the session route)", async () => {
+    const res = await v1Post(post({ mode: "file", fileName: "empty.md", fileContent: "  \n " }, "pf_one"));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ ok: false, error: "fileContent is required for mode=file" });
+    expect(mGenerate).not.toHaveBeenCalled();
+  });
+
+  it("rejects file mode over the char cap with 413 before any provider call", async () => {
+    const res = await v1Post(
+      post({ mode: "file", fileName: "big.md", fileContent: "x".repeat(FILE_MODE_MAX_CHARS + 1) }, "pf_one"),
+    );
+    expect(res.status).toBe(413);
+    const body = await res.json();
+    expect(body).toMatchObject({ ok: false, error: "fileContent exceeds size limit" });
+    expect(body.details).toMatch(/50,001/);
+    expect(mGenerate).not.toHaveBeenCalled();
+  });
+
+  it("answers a provider failure with the scrubbed 500 body", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    mGenerate.mockRejectedValueOnce(new Error("upstream at /srv/app/secret.ts ghp_leakedToken123"));
+    const res = await v1Post(post({ prompt: "a todo app" }, "pf_one"));
+    expect(res.status).toBe(500);
+    const body = await res.json();
+    expect(body.ok).toBe(false);
+    expect(body.error).toBe("AI assist failed");
+    expect(body.details).toMatch(/^An internal error occurred\. Reference: [0-9a-f]{8}$/);
+    expect(JSON.stringify(body)).not.toContain("ghp_");
+    expect(JSON.stringify(body)).not.toContain("secret.ts");
+    quiet.mockRestore();
+  });
+});
+
+describe("POST /api/v1/ai-assist when token validation fails", () => {
+  it("rejects without reading the body, calling the provider or spending budget", async () => {
+    mValidate.mockRejectedValueOnce(new Error("database unavailable"));
+    await expect(v1Post(post({ prompt: "a todo app" }, "pf_one"))).rejects.toThrow("database unavailable");
+    expect(mGenerate).not.toHaveBeenCalled();
+
+    // The failed call left the budget untouched: the user still has every call.
+    for (let i = 0; i < AI_ASSIST_MAX_PER_WINDOW; i++) {
+      expect((await v1Post(post({ prompt: "a todo app" }, "pf_one"))).status).toBe(200);
+    }
+    expect((await v1Post(post({ prompt: "a todo app" }, "pf_one"))).status).toBe(429);
   });
 });
 
