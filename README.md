@@ -1,8 +1,10 @@
 # project-forge
 
-A web platform for creating AI-toolchain projects. Describe your project and
-[agent-planforge](https://github.com/LanNguyenSi/agent-planforge) plus
-[scaffoldkit](https://github.com/LanNguyenSi/scaffoldkit) do the rest.
+Describe a software project in a form, review the generated task list and file
+tree, and end up with a new GitHub repository that holds the scaffolded
+starter files. Planning and scaffolding come from
+[agent-planforge](https://github.com/LanNguyenSi/agent-planforge) (which runs
+[scaffoldkit](https://github.com/LanNguyenSi/scaffoldkit) inside its own container).
 
 [![CI](https://github.com/LanNguyenSi/project-forge/actions/workflows/ci.yml/badge.svg)](https://github.com/LanNguyenSi/project-forge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -13,10 +15,8 @@ A web platform for creating AI-toolchain projects. Describe your project and
 
 ## Overview
 
-You describe a project in a form, project-forge asks the agent-planforge HTTP
-service to plan and scaffold it, you review the generated tasks and file
-tree, and on confirmation it creates a GitHub repository with the scaffold
-pushed. AI is optional: without it, project-forge uses deterministic intake
+project-forge calls the agent-planforge HTTP service for the plan and the
+scaffold, and creates the repository only after you confirm. AI is optional: without it, project-forge uses deterministic intake
 mapping plus agent-planforge heuristics; with a local or hosted AI provider
 configured, it also enriches intake and reviews scaffold fit server-side.
 The same flow is exposed as a token-authenticated REST API so agents can
