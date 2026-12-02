@@ -36,6 +36,7 @@ import { GET as projectsGET, POST as projectsPOST, DELETE as projectsDELETE } fr
 import { POST as generatePOST } from "@/app/api/v1/generate/route";
 import { GET as previewGET } from "@/app/api/v1/preview/route";
 import { POST as publishPOST } from "@/app/api/v1/publish/route";
+import { GET as aiAssistGET, POST as aiAssistPOST } from "@/app/api/v1/ai-assist/route";
 import { validateApiToken, prisma } from "@/lib/db";
 import { readPreviewData } from "@/lib/v1-shared";
 
@@ -264,6 +265,20 @@ describe("real v1 error responses validate against the spec's ErrorResponse sche
 
   it("POST /api/v1/publish 401 body matches ErrorResponse", async () => {
     const res = await publishPOST(makeReq("http://test/api/v1/publish", { method: "POST", body: "{}" }));
+    const body = await res.json();
+    expect(res.status).toBe(401);
+    expect(validate(spec, errorSchemaRef, body)).toEqual([]);
+  });
+
+  it("GET /api/v1/ai-assist 401 body matches ErrorResponse", async () => {
+    const res = await aiAssistGET(makeReq("http://test/api/v1/ai-assist"));
+    const body = await res.json();
+    expect(res.status).toBe(401);
+    expect(validate(spec, errorSchemaRef, body)).toEqual([]);
+  });
+
+  it("POST /api/v1/ai-assist 401 body matches ErrorResponse", async () => {
+    const res = await aiAssistPOST(makeReq("http://test/api/v1/ai-assist", { method: "POST", body: "{}" }));
     const body = await res.json();
     expect(res.status).toBe(401);
     expect(validate(spec, errorSchemaRef, body)).toEqual([]);
