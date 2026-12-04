@@ -8,6 +8,7 @@ import {
   SESSION_TTL_MS,
   isSessionExpired,
   readForgeMeta,
+  InvalidForgeMetaError,
   parseTasks,
   buildFileTree,
   readPreviewData,
@@ -216,6 +217,135 @@ describe("readForgeMeta", () => {
     const dir = await makeTempDir();
 
     await expect(readForgeMeta(dir)).rejects.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// readForgeMeta shape validation
+//
+// A record that exists but is not the ownership record the readers rely on
+// must not be handed to them: readForgeMeta rejects with InvalidForgeMetaError
+// naming the first problem (field and why), never the value. One case per
+// field and fault; valid legacy (no tokenId) and valid v1 records pass; an
+// unknown extra key is ignored; invalid JSON rejects with the typed error.
+// ---------------------------------------------------------------------------
+
+describe("readForgeMeta shape validation", () => {
+  const VALID: ForgeMeta = {
+    userId: "user-1",
+    projectName: "my-project",
+    createdAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  async function writeMeta(obj: unknown): Promise<string> {
+    const dir = await makeTempDir();
+    await fs.writeFile(path.join(dir, ".forge-meta.json"), JSON.stringify(obj));
+    return dir;
+  }
+
+  async function expectInvalid(obj: unknown, field: string): Promise<void> {
+    const dir = await writeMeta(obj);
+    const err = await readForgeMeta(dir).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(InvalidForgeMetaError);
+    expect((err as InvalidForgeMetaError).field).toBe(field);
+  }
+
+  async function writeRaw(raw: string): Promise<string> {
+    const dir = await makeTempDir();
+    await fs.writeFile(path.join(dir, ".forge-meta.json"), raw);
+    return dir;
+  }
+
+  it("accepts a valid legacy record (no tokenId) and returns the known fields", async () => {
+    const dir = await writeMeta(VALID);
+    const meta = await readForgeMeta(dir);
+    expect(meta).toEqual(VALID);
+    expect(meta.tokenId).toBeUndefined();
+  });
+
+  it("accepts a valid v1 record (with tokenId)", async () => {
+    const withToken = { ...VALID, tokenId: "tok-1" };
+    const dir = await writeMeta(withToken);
+    expect(await readForgeMeta(dir)).toEqual(withToken);
+  });
+
+  it("ignores an unknown extra key and returns only the known fields", async () => {
+    const dir = await writeMeta({ ...VALID, surprise: "x", nested: { a: 1 } });
+    const meta = await readForgeMeta(dir);
+    expect(meta).toEqual(VALID);
+    expect(meta).not.toHaveProperty("surprise");
+    expect(meta).not.toHaveProperty("nested");
+  });
+
+  it("rejects invalid JSON with the typed error naming the file", async () => {
+    const dir = await writeRaw("{ not valid json");
+    const err = await readForgeMeta(dir).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(InvalidForgeMetaError);
+    expect((err as InvalidForgeMetaError).field).toBe(".forge-meta.json");
+  });
+
+  for (const top of [null, 5, "a string", [1, 2, 3], []]) {
+    it(`rejects a top-level ${JSON.stringify(top)} that is not a JSON object`, async () => {
+      await expectInvalid(top, ".forge-meta.json");
+    });
+  }
+
+  // Per required field: missing, wrong type (number, null, object), empty string.
+  for (const field of ["userId", "projectName", "createdAt"] as const) {
+    it(`rejects a missing ${field}`, async () => {
+      const missing = { ...VALID } as Record<string, unknown>;
+      delete missing[field];
+      await expectInvalid(missing, field);
+    });
+
+    it(`rejects ${field} as a number`, async () => {
+      await expectInvalid({ ...VALID, [field]: 5 }, field);
+    });
+
+    it(`rejects ${field} as null`, async () => {
+      await expectInvalid({ ...VALID, [field]: null }, field);
+    });
+
+    it(`rejects ${field} as an object`, async () => {
+      await expectInvalid({ ...VALID, [field]: {} }, field);
+    });
+
+    it(`rejects ${field} as an empty string`, async () => {
+      await expectInvalid({ ...VALID, [field]: "" }, field);
+    });
+  }
+
+  it("rejects a createdAt that is a non-empty but unparseable date", async () => {
+    await expectInvalid({ ...VALID, createdAt: "yesterday" }, "createdAt");
+  });
+
+  it("reports userId before projectName when both are invalid (first problem wins)", async () => {
+    const dir = await writeMeta({ ...VALID, userId: "", projectName: 7 });
+    const err = await readForgeMeta(dir).catch((e: unknown) => e);
+    expect((err as InvalidForgeMetaError).field).toBe("userId");
+  });
+
+  it("reports a missing createdAt before an invalid tokenId", async () => {
+    const missingCreatedAt = { ...VALID, tokenId: 42 } as Record<string, unknown>;
+    delete missingCreatedAt.createdAt;
+    const dir = await writeMeta(missingCreatedAt);
+    const err = await readForgeMeta(dir).catch((e: unknown) => e);
+    expect((err as InvalidForgeMetaError).field).toBe("createdAt");
+  });
+
+  // tokenId is optional; when present it must be a non-empty string.
+  for (const bad of [5, null, {}, ""]) {
+    it(`rejects a tokenId that is present but ${JSON.stringify(bad)}`, async () => {
+      await expectInvalid({ ...VALID, tokenId: bad }, "tokenId");
+    });
+  }
+
+  it("never puts a field value in the message", async () => {
+    const secret = "s3cr3t-user-id-value";
+    const dir = await writeMeta({ ...VALID, createdAt: secret });
+    const err = await readForgeMeta(dir).catch((e: unknown) => e);
+    expect((err as InvalidForgeMetaError).message).not.toContain(secret);
+    expect((err as InvalidForgeMetaError).field).toBe("createdAt");
   });
 });
 

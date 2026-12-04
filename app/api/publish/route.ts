@@ -11,6 +11,7 @@ import type { PublishResponse, ErrorResponse } from "../../../lib/types";
 import { summarizePublishError } from "@/lib/publish-error";
 import { runCommand } from "@/lib/subprocess";
 import { SESSION_UUID_RE, readForgeMeta, isSessionExpired } from "@/lib/v1-shared";
+import type { ForgeMeta } from "@/lib/v1-shared";
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { DEFAULT_MAX_BODY_BYTES } from "@/lib/limits";
 import { publishGitEnv } from "@/lib/publish-git";
@@ -86,8 +87,18 @@ export async function POST(req: NextRequest) {
     // authenticated user who learns a valid UUID could publish another
     // user's scaffold to their own GitHub account. Mirrors the v1 route's
     // `meta.userId !== tokenRecord.userId` check, scoped by session.user.id.
-    // A missing/unreadable meta file fails closed (404).
-    const meta = await readForgeMeta(tempDir).catch(() => null);
+    // A missing, unreadable or shape-invalid meta file fails closed (404): an
+    // invalid record is answered exactly like an unknown session so a client
+    // cannot tell the two apart, with one server-side line naming the problem.
+    let meta: ForgeMeta | null = null;
+    try {
+      meta = await readForgeMeta(tempDir);
+    } catch (error: unknown) {
+      console.error(
+        `Ignoring unreadable or invalid .forge-meta.json for session ${sessionId}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+    }
     if (!meta || meta.userId !== session.user.id) {
       return NextResponse.json<ErrorResponse>(
         { ok: false, error: "Session not found or expired" },
