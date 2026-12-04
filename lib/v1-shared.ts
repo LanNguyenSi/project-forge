@@ -23,11 +23,82 @@ export interface ForgeMeta {
   createdAt: string;
 }
 
-export async function readForgeMeta(tempDir: string): Promise<ForgeMeta> {
-  const raw = await fs.readFile(path.join(tempDir, ".forge-meta.json"), "utf-8");
-  return JSON.parse(raw) as ForgeMeta;
+// Thrown by readForgeMeta when a .forge-meta.json exists but its shape is not
+// the ownership record the readers depend on (unparseable JSON, a non-object
+// top level, a required field missing / of the wrong type / empty, a
+// createdAt that is not a parseable date, or a tokenId that is present but not
+// a non-empty string). It names the first problem (the offending field and
+// why) and never the value, so a caller can log it without echoing a hostile
+// record back. Callers treat it like a missing session (404 "Session not found
+// or expired"), so a client cannot tell a malformed record from an absent one.
+export class InvalidForgeMetaError extends Error {
+  readonly field: string;
+  constructor(message: string, field: string) {
+    super(message);
+    this.name = "InvalidForgeMetaError";
+    this.field = field;
+  }
 }
 
+// Single source of truth for what a valid ForgeMeta is, checked in a fixed
+// order so the first problem is always the same for the same record. Extra
+// keys are ignored (the returned object carries only the known fields), and
+// the values are never placed in an error message.
+function assertForgeMetaShape(value: unknown): ForgeMeta {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new InvalidForgeMetaError("forge meta record is not a JSON object", ".forge-meta.json");
+  }
+  const record = value as Record<string, unknown>;
+
+  for (const field of ["userId", "projectName", "createdAt"] as const) {
+    const v = record[field];
+    if (typeof v !== "string" || v.length === 0) {
+      throw new InvalidForgeMetaError(`forge meta field "${field}" must be a non-empty string`, field);
+    }
+  }
+
+  const createdAt = record.createdAt as string;
+  if (!Number.isFinite(Date.parse(createdAt))) {
+    throw new InvalidForgeMetaError("forge meta field \"createdAt\" must be a parseable date", "createdAt");
+  }
+
+  const tokenId = record.tokenId;
+  if (tokenId !== undefined && (typeof tokenId !== "string" || tokenId.length === 0)) {
+    throw new InvalidForgeMetaError(
+      'forge meta field "tokenId" must be absent or a non-empty string',
+      "tokenId",
+    );
+  }
+
+  const meta: ForgeMeta = {
+    userId: record.userId as string,
+    projectName: record.projectName as string,
+    createdAt,
+  };
+  if (tokenId !== undefined) {
+    meta.tokenId = tokenId as string;
+  }
+  return meta;
+}
+
+// Reads and validates a session's .forge-meta.json. A missing or otherwise
+// unreadable file rejects with the fs error (the caller treats it like a
+// missing session too); a file that cannot be parsed or whose shape is not the
+// ownership record rejects with InvalidForgeMetaError naming the field.
+export async function readForgeMeta(tempDir: string): Promise<ForgeMeta> {
+  const raw = await fs.readFile(path.join(tempDir, ".forge-meta.json"), "utf-8");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new InvalidForgeMetaError("forge meta record is not valid JSON", ".forge-meta.json");
+  }
+  return assertForgeMetaShape(parsed);
+}
+
+// createdAt is guaranteed a parseable date by readForgeMeta, so this needs no
+// guard against a NaN time (a malformed date can no longer keep a session
+// alive forever).
 export function isSessionExpired(meta: ForgeMeta): boolean {
   return Date.now() - new Date(meta.createdAt).getTime() > SESSION_TTL_MS;
 }

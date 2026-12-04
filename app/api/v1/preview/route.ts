@@ -4,6 +4,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import type { ErrorResponse } from "@/lib/types";
 import { SESSION_UUID_RE, readForgeMeta, isSessionExpired, readPreviewData } from "@/lib/v1-shared";
+import type { ForgeMeta } from "@/lib/v1-shared";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 
@@ -31,7 +32,19 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, error: "Session not found or expired" }, { status: 404 });
     }
 
-    const meta = await readForgeMeta(tempDir);
+    // An invalid or unreadable ownership record is answered exactly like an
+    // unknown session (404), with one server-side line naming the problem, so
+    // a client cannot tell a malformed .forge-meta.json from a missing one.
+    let meta: ForgeMeta;
+    try {
+      meta = await readForgeMeta(tempDir);
+    } catch (error: unknown) {
+      console.error(
+        `Ignoring unreadable or invalid .forge-meta.json for session ${sessionId}:`,
+        error instanceof Error ? error.message : String(error),
+      );
+      return NextResponse.json({ ok: false, error: "Session not found or expired" }, { status: 404 });
+    }
 
     if (meta.userId !== tokenRecord.userId) {
       return NextResponse.json({ ok: false, error: "Session not found or expired" }, { status: 404 });
