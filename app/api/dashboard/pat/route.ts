@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
           ...(typeof session.authAt === "number" ? [{ sessionsValidAfter: { lte: new Date(session.authAt) } }] : []),
         ],
       },
-      data: { githubPat: encryptGithubPat(githubPat) },
+      data: { githubPat: encryptGithubPat(githubPat, session.user.id) },
     });
 
     return NextResponse.json({ ok: true });

@@ -95,11 +95,12 @@ async function signInWithGithub(
   // resort for a new row, and an existing identity row keeps its owner unless
   // a login says otherwise, so the value does not flip between sign-ins.
   const ownerFromLogin = (user as { login?: string }).login ?? githubLogin;
-  // Stored encrypted (lib/github-pat.ts), encrypted only when a write happens;
+  // Stored encrypted and bound to the row it is written to (lib/github-pat.ts),
+  // so the row id must be known: encrypted only when a write happens;
   // undefined leaves the column as it is.
-  const storedPat = () => (account.access_token ? encryptGithubPat(account.access_token) : undefined);
-  const tokenFieldsFor = (email: string) => ({
-    githubPat: storedPat(),
+  const storedPat = (userId: string) =>
+    account.access_token ? encryptGithubPat(account.access_token, userId) : undefined;
+  const ownerFieldsFor = (email: string) => ({
     githubOwner: ownerFromLogin ?? email.split("@")[0],
     ...(githubLogin ? { githubLogin } : {}),
   });
@@ -109,7 +110,7 @@ async function signInWithGithub(
     await prisma.user.update({
       where: { id: byIdentity.id },
       data: {
-        githubPat: storedPat(),
+        githubPat: storedPat(byIdentity.id),
         ...(ownerFromLogin ? { githubOwner: ownerFromLogin } : {}),
         ...(githubLogin ? { githubLogin } : {}),
       },
@@ -131,7 +132,7 @@ async function signInWithGithub(
     email = placeholderEmail;
     byEmail = await prisma.user.findUnique({ where: { email } });
   }
-  const tokenFields = tokenFieldsFor(email);
+  const ownerFields = ownerFieldsFor(email);
 
   if (byEmail) {
     if (byEmail.passwordHash || byEmail.githubId) return GITHUB_SIGN_IN_REFUSED;
@@ -153,7 +154,7 @@ async function signInWithGithub(
       const claimed = await prisma.$transaction(async (tx) => {
         const result = await tx.user.updateMany({
           where: { id: byEmail.id, githubId: null, passwordHash: null },
-          data: { githubId, ...tokenFields },
+          data: { githubId, githubPat: storedPat(byEmail.id), ...ownerFields },
         });
         if (result.count !== 1) return false;
         // The cutoff is taken only now, after the write above holds SQLite's
@@ -181,16 +182,28 @@ async function signInWithGithub(
   }
 
   try {
-    const created = await prisma.user.create({
-      data: {
-        email,
-        // OAuth users have no local password. passwordHash stays null so
-        // the Credentials provider's `!user.passwordHash` guard can
-        // reject them cleanly without a sentinel-string collision.
-        passwordHash: null,
-        githubId,
-        ...tokenFields,
-      },
+    // The token is bound to the row id, which exists only after the create:
+    // the row is created without it and the encrypted value is set in the same
+    // transaction, so no reader sees the new row without its token and no
+    // value is ever written that names another row. A unique violation on the
+    // create rolls the transaction back and is handled below.
+    const created = await prisma.$transaction(async (tx) => {
+      const row = await tx.user.create({
+        data: {
+          email,
+          // OAuth users have no local password. passwordHash stays null so
+          // the Credentials provider's `!user.passwordHash` guard can
+          // reject them cleanly without a sentinel-string collision.
+          passwordHash: null,
+          githubId,
+          ...ownerFields,
+        },
+      });
+      const githubPat = storedPat(row.id);
+      if (githubPat !== undefined) {
+        await tx.user.update({ where: { id: row.id }, data: { githubPat } });
+      }
+      return row;
     });
     user.id = created.id;
     return true;

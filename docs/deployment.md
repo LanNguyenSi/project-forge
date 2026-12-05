@@ -215,7 +215,11 @@ re-cloning the checkout under another directory name had the same effect.
   NextAuth derives from an `https://` `NEXTAUTH_URL`, so with either of those
   setups `/dashboard`, `/create` and `/settings` keep redirecting to `/login`.
 - `GITHUB_PAT_ENCRYPTION_KEY` is optional. It is the key for the users' GitHub
-  tokens, which the database stores encrypted (AES-256-GCM). When it is unset
+  tokens, which the database stores encrypted (AES-256-GCM) as
+  `v2:<iv>:<tag>:<ciphertext>`. The user id of the row is the GCM associated
+  data, so a value that is copied into another user's row (by anyone who can
+  write the database file) fails authentication there: that user shows as "not
+  connected" and the copy is neither used nor rewritten. When it is unset
   or empty, the key is derived from `NEXTAUTH_SECRET` (HKDF-SHA256 with a
   purpose-specific label, so it differs from every other use of that secret);
   that fallback is only as strong as `NEXTAUTH_SECRET` itself. A set value is checked when the production server starts: shorter than 32
@@ -229,17 +233,26 @@ re-cloning the checkout under another directory name had the same effect.
   nothing is logged: those users show as "not connected", publishing answers
   "GitHub not connected", and they connect GitHub again (GitHub sign-in or a
   PAT saved in Settings).
-  **Upgrade from plaintext tokens:** nothing to run. Every server start (the
-  production and the dev server, after the start-up check passed) runs a sweep
-  in the background that encrypts each token still stored as plaintext, 100
-  rows per query; the server serves while it runs. It logs only counts
+  **Upgrade from plaintext or `v1:` tokens:** nothing to run. Every server start
+  (the production and the dev server, after the start-up check passed) runs a
+  sweep in the background that rewrites each token still stored as plaintext or
+  as `v1:` (the earlier form, which names no row) as `v2:`, 100 rows per query;
+  the server serves while it runs. It logs only counts
   (`GitHub token sweep: N legacy token(s) encrypted, M failed`), or one fixed
   line when a query fails, never a token. A second start finds nothing left to
   do, and two instances starting at once cannot overwrite each other or a user
   who reconnects meanwhile (each row is rewritten only while it still holds the
-  plaintext that was read). Without any key material (neither variable set,
+  value that was read). Without any key material (neither variable set,
   development only) the sweep is skipped. A token used before the sweep
-  reaches it is encrypted on that use.
+  reaches it is rewritten on that use.
+  **What the binding covers:** a `v2:` value only reads in the row it was
+  written for. A row that still holds plaintext or `v1:` (not yet reached by
+  the sweep or a first use) is as exposed as before: such a value copied into
+  another row reads there, and the rewrite then binds it to that row. The
+  binding therefore holds once the sweep has run (the log line reports the
+  count, and a second start finds nothing left). The binding does not defend
+  against someone who holds the key and can write the database file: they can
+  encrypt a value for any row.
 
 ### Health check and logs
 
@@ -737,6 +750,20 @@ keeps the schema the newer release gave it.
   migration after the baseline (restore it as described above), not the current
   file. A database that has only the baseline matches the old schema, and
   `db push` leaves it alone.
+
+- **A release before the GitHub token row binding (`v2:` values)** cannot read
+  `v2:` values. The first start of the newer release rewrites every `v1:` and
+  plaintext token as `v2:`, so after a rollback to such a release every user's
+  GitHub is disconnected: the old code does not recognise `v2:` as encrypted,
+  sends the value to GitHub as if it were the token, and publishing fails with
+  an invalid-token error. It does not heal by running the newer release again:
+  the old release's first use and its start-up sweep encrypt each `v2:` value
+  once more as if it were a plaintext token, and the newer release then reads
+  back the `v2:` string, not the token. Users reconnect GitHub (GitHub sign-in
+  or a PAT saved in Settings); that stores a token the old release can read and
+  the newer release rewrites as `v2:` on its next start. If a rollback must
+  stay possible, take a backup with `scripts/backup.sh` before the first start
+  of the newer release; restoring it also drops everything written since.
 
 - **A release before GitHub tokens were encrypted at rest** cannot read the
   encrypted `githubPat` values the newer release wrote (the first start of the

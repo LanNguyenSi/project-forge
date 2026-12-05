@@ -305,7 +305,7 @@ export async function POST(req: NextRequest) {
         githubLogin: githubUser.login,
         email,
         // githubOwner/passwordHash stay untouched.
-        ...(preserveManualPat ? {} : { githubPat: encryptGithubPat(githubAccessToken) }),
+        ...(preserveManualPat ? {} : { githubPat: encryptGithubPat(githubAccessToken, row.id) }),
       },
     });
   };
@@ -328,18 +328,28 @@ export async function POST(req: NextRequest) {
       user = await updateIdentity(existingByGithubId, updatedEmail);
     } else {
       try {
-        user = await prisma.user.create({
-          data: {
-            githubId,
-            githubLogin: githubUser.login,
-            email: rowEmail,
-            // Store the verified OAuth access-token as the GitHub PAT so a
-            // project-pilot SSO user can publish immediately, without connecting
-            // GitHub a second time on the forge side. pilot's OAuth requests the
-            // `repo` scope, which is what createAndPushRepo needs.
-            githubPat: encryptGithubPat(githubAccessToken),
-            // OAuth-provisioned users have no password; column is nullable.
-          },
+        // Store the verified OAuth access-token as the GitHub PAT so a
+        // project-pilot SSO user can publish immediately, without connecting
+        // GitHub a second time on the forge side. pilot's OAuth requests the
+        // `repo` scope, which is what createAndPushRepo needs. The stored value
+        // is bound to the row id, which exists only after the create: the row
+        // is created without the token and the encrypted value is set in the
+        // same transaction, so no reader sees the row without it. A unique
+        // violation on the create rolls the transaction back and is handled
+        // below.
+        user = await prisma.$transaction(async (tx) => {
+          const row = await tx.user.create({
+            data: {
+              githubId,
+              githubLogin: githubUser.login,
+              email: rowEmail,
+              // OAuth-provisioned users have no password; column is nullable.
+            },
+          });
+          return tx.user.update({
+            where: { id: row.id },
+            data: { githubPat: encryptGithubPat(githubAccessToken, row.id) },
+          });
         });
       } catch (err) {
         if (!isUniqueViolation(err)) throw err;

@@ -5,12 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { decryptGithubPat, encryptGithubPat, startLegacyGithubPatSweep, sweepLegacyGithubPats } from "@/lib/github-pat";
+import { encryptGithubPatV1 } from "../helpers/github-pat-v1";
 
 /**
  * The start-up sweep against a real SQLite file built from the committed
- * migrations: every legacy plaintext githubPat is rewritten encrypted, in
- * batches, an encrypted row and a null row stay as they are, and a second
- * sweep or a reconnect in between is never overwritten.
+ * migrations: every legacy plaintext and v1 githubPat is rewritten as v2,
+ * bound to its row, in batches; a v2 row and a null row stay as they are, and
+ * a second sweep or a reconnect in between is never overwritten.
  */
 
 const ROOT = path.join(__dirname, "..", "..");
@@ -46,7 +47,7 @@ beforeEach(async () => {
   for (const [i, token] of LEGACY.entries()) {
     await db.user.create({ data: { id: `legacy-${i}`, email: `l${i}@example.com`, githubPat: token } });
   }
-  encryptedValue = encryptGithubPat("ghp_alreadyEncrypted", ENV);
+  encryptedValue = encryptGithubPat("ghp_alreadyEncrypted", "encrypted", ENV);
   await db.user.create({ data: { id: "encrypted", email: "e@example.com", githubPat: encryptedValue } });
   await db.user.create({ data: { id: "none", email: "n@example.com", githubPat: null } });
 });
@@ -59,12 +60,52 @@ async function pats(): Promise<Record<string, string | null>> {
 function expectAllLegacyEncrypted(after: Record<string, string | null>) {
   for (const [i, token] of LEGACY.entries()) {
     const stored = after[`legacy-${i}`];
-    expect(stored).toMatch(/^v1:/);
-    expect(decryptGithubPat(stored, ENV)).toBe(token);
+    expect(stored).toMatch(/^v2:/);
+    expect(decryptGithubPat(stored, `legacy-${i}`, ENV)).toBe(token);
   }
 }
 
 describe("sweepLegacyGithubPats", () => {
+  it("rewrites v1 rows as v2, bound to their rows, and does not miss them in the query", async () => {
+    await db.user.deleteMany();
+    const tokens: Record<string, string> = { "v1-a": "gho_v1A", "v1-b": "ghp_v1B", "v1-c": "gho_v1C" };
+    for (const [id, token] of Object.entries(tokens)) {
+      await db.user.create({ data: { id, email: `${id}@example.com`, githubPat: encryptGithubPatV1(token, ENV) } });
+    }
+    const v2 = encryptGithubPat("ghp_alreadyV2", "v2-row", ENV);
+    await db.user.create({ data: { id: "v2-row", email: "v2@example.com", githubPat: v2 } });
+    await db.user.create({ data: { id: "plain", email: "plain@example.com", githubPat: "ghp_plainBeside" } });
+
+    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 4, failed: 0 });
+
+    const after = await pats();
+    for (const [id, token] of Object.entries(tokens)) {
+      expect(after[id]).toMatch(/^v2:/);
+      expect(decryptGithubPat(after[id], id, ENV)).toBe(token);
+      expect(decryptGithubPat(after[id], "someone-else", ENV)).toBeNull();
+    }
+    expect(decryptGithubPat(after.plain, "plain", ENV)).toBe("ghp_plainBeside");
+    expect(after["v2-row"]).toBe(v2);
+    // A second pass finds nothing left.
+    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 0, failed: 0 });
+  });
+
+  it("leaves a v1 row it cannot read and a v2 value copied from another row as they are", async () => {
+    await db.user.deleteMany();
+    const unreadable = encryptGithubPatV1("gho_otherKey", { NEXTAUTH_SECRET: "another-secret" });
+    await db.user.create({ data: { id: "v1-lost", email: "lost@example.com", githubPat: unreadable } });
+    const copied = encryptGithubPat("gho_ownerToken", "owner", ENV);
+    await db.user.create({ data: { id: "copy", email: "copy@example.com", githubPat: copied } });
+    await db.user.create({ data: { id: "v1-ok", email: "ok@example.com", githubPat: encryptGithubPatV1("gho_ok", ENV) } });
+
+    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 1, failed: 0 });
+
+    const after = await pats();
+    expect(after["v1-lost"]).toBe(unreadable);
+    expect(after.copy).toBe(copied);
+    expect(decryptGithubPat(after["v1-ok"], "v1-ok", ENV)).toBe("gho_ok");
+  });
+
   it("encrypts every legacy row across several batches and leaves encrypted and null rows as they are", async () => {
     const result = await sweepLegacyGithubPats(db, ENV, 2);
 
@@ -98,7 +139,7 @@ describe("sweepLegacyGithubPats", () => {
   });
 
   it("does not overwrite a reconnect that commits after the batch was read", async () => {
-    const reconnected = encryptGithubPat("gho_reconnected", ENV);
+    const reconnected = encryptGithubPat("gho_reconnected", "legacy-0", ENV);
     let once = true;
     const client = {
       user: {
@@ -121,7 +162,7 @@ describe("sweepLegacyGithubPats", () => {
     expect(after["legacy-0"]).toBe(reconnected);
     for (const [i, token] of LEGACY.entries()) {
       if (i === 0) continue;
-      expect(decryptGithubPat(after[`legacy-${i}`], ENV)).toBe(token);
+      expect(decryptGithubPat(after[`legacy-${i}`], `legacy-${i}`, ENV)).toBe(token);
     }
   });
 
@@ -169,7 +210,7 @@ describe("sweepLegacyGithubPats: cursor and failures", () => {
     const after = await pats();
     expect(after.a).toBe("");
     expect(after.b).toBe("");
-    expect(decryptGithubPat(after.c, ENV)).toBe("ghp_afterTheEmptyOnes");
+    expect(decryptGithubPat(after.c, "c", ENV)).toBe("ghp_afterTheEmptyOnes");
   }, 15_000);
 
   it("counts a row whose rewrite fails, leaves it as it is and encrypts the later rows", async () => {
@@ -180,7 +221,7 @@ describe("sweepLegacyGithubPats: cursor and failures", () => {
     expect(after["legacy-1"]).toBe(LEGACY[1]);
     for (const [i, token] of LEGACY.entries()) {
       if (i === 1) continue;
-      expect(decryptGithubPat(after[`legacy-${i}`], ENV)).toBe(token);
+      expect(decryptGithubPat(after[`legacy-${i}`], `legacy-${i}`, ENV)).toBe(token);
     }
   }, 15_000);
 
@@ -191,7 +232,7 @@ describe("sweepLegacyGithubPats: cursor and failures", () => {
     const after = await pats();
     expect(after["legacy-0"]).toBe(LEGACY[0]);
     expect(after["legacy-1"]).toBe(LEGACY[1]);
-    for (const i of [2, 3, 4]) expect(decryptGithubPat(after[`legacy-${i}`], ENV)).toBe(LEGACY[i]);
+    for (const i of [2, 3, 4]) expect(decryptGithubPat(after[`legacy-${i}`], `legacy-${i}`, ENV)).toBe(LEGACY[i]);
   }, 15_000);
 });
 

@@ -457,7 +457,7 @@ describe("publishing with an encrypted githubPat", () => {
   ] as const) {
     it(`${name} calls GitHub with the decrypted token`, async () => {
       await session();
-      mValidate.mockResolvedValue(token(encryptGithubPat(PLAIN)) as never);
+      mValidate.mockResolvedValue(token(encryptGithubPat(PLAIN, "user-1")) as never);
       const fetchMock = githubCalls();
 
       const res = await call();
@@ -466,13 +466,13 @@ describe("publishing with an encrypted githubPat", () => {
       const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
       expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${PLAIN}`);
       expect(pushArgs()).toContain(`${PLAIN}@`);
-      expect(pushArgs()).not.toContain("v1:");
+      expect(pushArgs()).not.toMatch(/v[12]:/);
     });
 
     it(`${name} answers "not configured" for a token that no longer decrypts`, async () => {
       await session();
       mValidate.mockResolvedValue(
-        token(encryptGithubPat(PLAIN, { NEXTAUTH_SECRET: "the-previous-secret" })) as never,
+        token(encryptGithubPat(PLAIN, "user-1", { NEXTAUTH_SECRET: "the-previous-secret" })) as never,
       );
       const fetchMock = githubCalls();
 

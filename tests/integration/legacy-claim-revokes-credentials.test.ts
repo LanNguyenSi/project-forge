@@ -156,7 +156,7 @@ async function patStatus(cookie: string | null): Promise<{ status: number; kind?
   current.cookie = cookie;
   const res = await patGET();
   const text = await res.text();
-  expect(text).not.toMatch(/gh[op]_|v1:/);
+  expect(text).not.toMatch(/gh[op]_|v[12]:/);
   const body = JSON.parse(text) as { kind?: string | null };
   return { status: res.status, kind: body.kind };
 }
@@ -166,6 +166,12 @@ const afterTheClaim = () => new Promise((r) => setTimeout(r, 5));
 
 const LEGACY_EMAIL = "owner@example.com";
 const OLD_AUTH_AT = () => Date.now() - 60_000;
+
+/** The token a row holds, decrypted for the row it is stored in. */
+async function storedToken(where: { id: string } | { email: string }): Promise<string | null> {
+  const found = await db.user.findFirstOrThrow({ where });
+  return decryptGithubPat(found.githubPat, found.id);
+}
 
 async function seedLegacyRow() {
   const row = await db.user.create({ data: { email: LEGACY_EMAIL, githubPat: "gho_planted_by_old_holder" } });
@@ -204,8 +210,8 @@ describe("claiming a legacy row", () => {
     // The claim itself went through.
     const claimed = await db.user.findUniqueOrThrow({ where: { id: row.id } });
     expect(claimed).toMatchObject({ githubId: "1001" });
-    expect(claimed.githubPat).toMatch(/^v1:/);
-    expect(decryptGithubPat(claimed.githubPat)).toBe("gho_owner");
+    expect(claimed.githubPat).toMatch(/^v2:/);
+    expect(decryptGithubPat(claimed.githubPat, claimed.id)).toBe("gho_owner");
     expect(claimed.sessionsValidAfter).toBeInstanceOf(Date);
   });
 
@@ -305,7 +311,7 @@ describe("sign-ins that are not a claim of a legacy row", () => {
     const identity = await db.user.findUniqueOrThrow({ where: { githubId: "1001" } });
     expect(identity.id).toBe(user.id);
     expect(identity).toMatchObject({ email: "github-1001@noreply", passwordHash: null });
-    expect(decryptGithubPat(identity.githubPat)).toBe("gho_other");
+    expect(decryptGithubPat(identity.githubPat, identity.id)).toBe("gho_other");
     expect(await patStatus(await mintSessionFor(identity.id))).toEqual({ status: 200, kind: "oauth" });
   });
 
@@ -368,7 +374,7 @@ describe("broker registration and web sign-in on a password account's email", ()
     expect(first.body.userId).not.toBe(victim.id);
     const identity = await db.user.findUniqueOrThrow({ where: { githubId: "1001" } });
     expect(identity).toMatchObject({ id: first.body.userId, email: "github-1001@noreply", passwordHash: null });
-    expect(decryptGithubPat(identity.githubPat)).toBe("gho_broker");
+    expect(decryptGithubPat(identity.githubPat, identity.id)).toBe("gho_broker");
     expect(await tokenStatus(first.body.apiToken!)).toBe(200);
 
     // Second call: the same row by githubId, the placeholder email kept (the
@@ -472,7 +478,7 @@ describe("a claim that commits after the session check passed", () => {
 
     expect(res.status).toBe(401);
     expect(await res.text()).not.toContain("gho_owner");
-    expect(decryptGithubPat((await db.user.findUniqueOrThrow({ where: { id: row.id } })).githubPat)).toBe("gho_owner");
+    expect(await storedToken({ id: row.id })).toBe("gho_owner");
   });
 
   it("GET /api/dashboard/pat still answers a session minted at or after the claim", async () => {
@@ -490,7 +496,7 @@ describe("a claim that commits after the session check passed", () => {
     const res = await patPOST(jsonReq("http://localhost/api/dashboard/pat", { githubPat: "ghp_from_old_session" }));
 
     expect(res.status).toBe(401);
-    expect(decryptGithubPat((await db.user.findUniqueOrThrow({ where: { id: row.id } })).githubPat)).toBe("gho_owner");
+    expect(await storedToken({ id: row.id })).toBe("gho_owner");
   });
 
   it("POST /api/dashboard/pat saves for a session minted after the claim, and for a user with no cutoff", async () => {
@@ -498,12 +504,12 @@ describe("a claim that commits after the session check passed", () => {
     await githubSignIn({ githubId: "1001", email: LEGACY_EMAIL, accessToken: "gho_owner" });
     current.cookie = await mintSessionFor(row.id);
     expect((await patPOST(jsonReq("http://localhost/api/dashboard/pat", { githubPat: "ghp_after_claim" }))).status).toBe(200);
-    expect(decryptGithubPat((await db.user.findUniqueOrThrow({ where: { id: row.id } })).githubPat)).toBe("ghp_after_claim");
+    expect(await storedToken({ id: row.id })).toBe("ghp_after_claim");
 
     const plain = await db.user.create({ data: { email: "plain@example.com", passwordHash: "hash" } });
     current.cookie = await cookieFor({ userId: plain.id });
     expect((await patPOST(jsonReq("http://localhost/api/dashboard/pat", { githubPat: "ghp_plain" }))).status).toBe(200);
-    expect(decryptGithubPat((await db.user.findUniqueOrThrow({ where: { id: plain.id } })).githubPat)).toBe("ghp_plain");
+    expect(await storedToken({ id: plain.id })).toBe("ghp_plain");
   });
 
   it("POST /api/dashboard/pat saves for a session minted in the same millisecond as the cutoff", async () => {
@@ -513,7 +519,7 @@ describe("a claim that commits after the session check passed", () => {
     current.cookie = await cookieFor({ userId: row.id, authAt: cutoff.getTime() });
 
     expect((await patPOST(jsonReq("http://localhost/api/dashboard/pat", { githubPat: "ghp_same_ms" }))).status).toBe(200);
-    expect(decryptGithubPat((await db.user.findUniqueOrThrow({ where: { id: row.id } })).githubPat)).toBe("ghp_same_ms");
+    expect(await storedToken({ id: row.id })).toBe("ghp_same_ms");
   });
 
   it("POST /api/dashboard/tokens gives the older session no usable token, and revokes the one it created", async () => {
@@ -587,7 +593,7 @@ describe("a claim that commits between the two reads of validateApiToken", () =>
     expect(await validateApiToken(first.raw)).toBeNull();
 
     expect(spy).toHaveBeenCalled();
-    expect(decryptGithubPat((await db.user.findFirstOrThrow({ where: { email: LEGACY_EMAIL } })).githubPat)).toBe("gho_owner");
+    expect(await storedToken({ email: LEGACY_EMAIL })).toBe("gho_owner");
   });
 
   it("GET /api/v1/projects answers 401 for it", async () => {
@@ -629,7 +635,7 @@ describe("a claim that commits between the two reads of validateApiToken", () =>
 
     expect(spy).toHaveBeenCalled();
     expect(record).toBeNull();
-    expect(decryptGithubPat((await db.user.findFirstOrThrow({ where: { email: LEGACY_EMAIL } })).githubPat)).toBe("gho_owner");
+    expect(await storedToken({ email: LEGACY_EMAIL })).toBe("gho_owner");
   });
 
   it("a token the owner creates after the claim is served", async () => {
@@ -640,6 +646,6 @@ describe("a claim that commits between the two reads of validateApiToken", () =>
 
     const record = await validateApiToken(fresh.raw);
 
-    expect(decryptGithubPat(record?.user.githubPat)).toBe("gho_owner");
+    expect(decryptGithubPat(record?.user.githubPat, record?.user.id ?? "")).toBe("gho_owner");
   });
 });

@@ -311,7 +311,7 @@ describe("GET /api/dashboard/pat", () => {
 
   it("never returns the token when the column holds the encrypted form", async () => {
     mGetSession.mockResolvedValue(AUTHED_SESSION as never);
-    const stored = encryptGithubPat("ghp_storedEncrypted");
+    const stored = encryptGithubPat("ghp_storedEncrypted", "user-1");
     user.findUnique.mockResolvedValue({ id: "user-1", githubPat: stored });
 
     const text = await (await getPat()).text();
@@ -319,14 +319,14 @@ describe("GET /api/dashboard/pat", () => {
     expect(JSON.parse(text)).toEqual({ ok: true, connected: true, kind: "manual" });
     expect(text).not.toContain("storedEncrypted");
     expect(text).not.toContain(stored);
-    expect(text).not.toContain("v1:");
+    expect(text).not.toMatch(/v[12]:/);
   });
 
   it("200 reports not connected when the stored token no longer decrypts (key rotated)", async () => {
     mGetSession.mockResolvedValue(AUTHED_SESSION as never);
     user.findUnique.mockResolvedValue({
       id: "user-1",
-      githubPat: encryptGithubPat("ghp_oldKey", { NEXTAUTH_SECRET: "the-previous-secret" }),
+      githubPat: encryptGithubPat("ghp_oldKey", "user-1", { NEXTAUTH_SECRET: "the-previous-secret" }),
     });
 
     const res = await getPat();
@@ -334,7 +334,7 @@ describe("GET /api/dashboard/pat", () => {
 
     expect(res.status).toBe(200);
     expect(JSON.parse(text)).toEqual({ ok: true, connected: false, kind: null });
-    expect(text).not.toContain("v1:");
+    expect(text).not.toMatch(/v[12]:/);
   });
 
   it("200 reports not connected when the user has none set", async () => {
@@ -426,9 +426,9 @@ describe("POST /api/dashboard/pat", () => {
     expect(user.update).toHaveBeenCalledTimes(1);
     // Stored encrypted, never as the token itself.
     const stored = user.update.mock.calls[0][0].data.githubPat as string;
-    expect(stored).toMatch(/^v1:/);
+    expect(stored).toMatch(/^v2:/);
     expect(stored).not.toContain("ghp_validClassicToken");
-    expect(decryptGithubPat(stored)).toBe("ghp_validClassicToken");
+    expect(decryptGithubPat(stored, "user-1")).toBe("ghp_validClassicToken");
   });
 });
 
