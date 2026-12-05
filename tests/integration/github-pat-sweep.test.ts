@@ -5,7 +5,15 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { decryptGithubPat, encryptGithubPat, startLegacyGithubPatSweep, sweepLegacyGithubPats } from "@/lib/github-pat";
-import { encryptGithubPatV1 } from "../helpers/github-pat-v1";
+import {
+  encryptGithubPatV1,
+  WRAPPED_FOREIGN_INNER,
+  WRAPPED_GARBAGE,
+  WRAPPED_KEY,
+  WRAPPED_ROW,
+  WRAPPED_TOKEN,
+  WRAPPED_V2,
+} from "../helpers/github-pat-v1";
 
 /**
  * The start-up sweep against a real SQLite file built from the committed
@@ -88,6 +96,24 @@ describe("sweepLegacyGithubPats", () => {
     expect(after["v2-row"]).toBe(v2);
     // A second pass finds nothing left.
     expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 0, failed: 0 });
+  });
+
+  it("heals rows a rollback wrapped (v1 of a v2 value) for their own row and leaves the others as they are", async () => {
+    await db.user.deleteMany();
+    const env = { GITHUB_PAT_ENCRYPTION_KEY: WRAPPED_KEY };
+    await db.user.create({ data: { id: WRAPPED_ROW, email: "own@example.com", githubPat: WRAPPED_V2 } });
+    await db.user.create({ data: { id: "user-b", email: "other@example.com", githubPat: WRAPPED_V2 } });
+    await db.user.create({ data: { id: "foreign", email: "foreign@example.com", githubPat: WRAPPED_FOREIGN_INNER } });
+    await db.user.create({ data: { id: "garbage", email: "garbage@example.com", githubPat: WRAPPED_GARBAGE } });
+
+    expect(await sweepLegacyGithubPats(db, env, 2)).toEqual({ skipped: false, rewritten: 1, failed: 0 });
+
+    const after = await pats();
+    expect(after[WRAPPED_ROW]).toMatch(/^v2:/);
+    expect(decryptGithubPat(after[WRAPPED_ROW], WRAPPED_ROW, env)).toBe(WRAPPED_TOKEN);
+    expect(after["user-b"]).toBe(WRAPPED_V2);
+    expect(after.foreign).toBe(WRAPPED_FOREIGN_INNER);
+    expect(after.garbage).toBe(WRAPPED_GARBAGE);
   });
 
   it("leaves a v1 row it cannot read and a v2 value copied from another row as they are", async () => {

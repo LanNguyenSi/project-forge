@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import type { PrismaClient } from "@prisma/client";
+import { WRAPPED_KEY, WRAPPED_ROW, WRAPPED_V2 } from "../helpers/github-pat-v1";
 
 /**
  * A stored GitHub token belongs to the row it was written to. Everything here
@@ -254,5 +255,40 @@ describe("a value copied into another user's row", () => {
     expect(JSON.parse(text)).toEqual({ ok: true, connected: false, kind: null });
     expect(text).not.toMatch(/gho_|v[12]:/);
     expect(await storedOf(b)).toBe(copied);
+  });
+});
+
+describe("a value a rollback wrapped (v1 of a v2 value)", () => {
+  const env = () => vi.stubEnv("GITHUB_PAT_ENCRYPTION_KEY", WRAPPED_KEY);
+
+  it("reads as connected with the real token, and the broker refreshes it like any OAuth token", async () => {
+    env();
+    const row = await db.user.create({
+      data: { id: WRAPPED_ROW, email: "healed@example.com", githubId: "2100", githubPat: WRAPPED_V2 },
+    });
+
+    current.userId = row.id;
+    expect((await (await dashboardGET()).json()).user.githubPatConnected).toBe(true);
+    const kind = await (await patGET()).json();
+    expect(kind).toEqual({ ok: true, connected: true, kind: "oauth" });
+
+    // The token is a gho_ token, so the broker replaces it (a manual PAT would be kept).
+    const res = await brokerCall({ githubId: 2100, login: "healed", email: "healed@example.com", accessToken: "gho_refreshed" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.userId).toBe(row.id);
+    const stored = await storedOf(row.id);
+    expect(stored).toMatch(/^v2:/);
+    expect(decryptGithubPat(stored, row.id)).toBe("gho_refreshed");
+  });
+
+  it("reads as not connected in another row, and the row is not rewritten", async () => {
+    env();
+    const other = await db.user.create({ data: { id: "user-b", email: "copied@example.com", githubPat: WRAPPED_V2 } });
+
+    current.userId = other.id;
+    expect((await (await dashboardGET()).json()).user.githubPatConnected).toBe(false);
+    expect(await patGET().then((r) => r.json())).toEqual({ ok: true, connected: false, kind: null });
+    expect(await storedOf(other.id)).toBe(WRAPPED_V2);
   });
 });

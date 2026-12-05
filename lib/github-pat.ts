@@ -29,9 +29,11 @@ import { prisma } from "./db";
 // with gho_, ghp_ or github_pat_, never with `v1:` or `v2:`). readGithubPat
 // rewrites both to v2 on first use, and the start-up sweep
 // (sweepLegacyGithubPats, started from instrumentation.ts) rewrites the rest.
-// Until a row is rewritten it is as exposed as before: a v1 value copied into
-// another row is still readable there, and the rewrite then binds it to that
-// row. Binding therefore holds for rows the sweep or a first use has reached.
+// The binding against copies is complete only for v2 values. A v1 value from
+// any source, including a backup taken before the upgrade, still reads in any
+// row and is then bound to that row, for as long as this code reads v1; such
+// backups hold portable tokens. A later release that drops the v1 read path
+// closes this.
 
 const PREFIX_V1 = "v1:";
 const PREFIX_V2 = "v2:";
@@ -87,20 +89,9 @@ export function encryptGithubPat(plain: string, userId: string, env: Env = proce
   return `${PREFIX_V2}${[iv, tag, ciphertext].map((part) => part.toString("base64url")).join(":")}`;
 }
 
-/**
- * The stored value as a usable token, or null when there is none or it cannot
- * be read (wrong or missing key, tampered or malformed value, a v2 value
- * that belongs to another row). A v1 value is read without associated data. A
- * value without a version prefix is legacy plaintext and is returned as it is.
- */
-export function decryptGithubPat(
-  stored: string | null | undefined,
-  userId: string,
-  env: Env = process.env
-): string | null {
-  if (!stored) return null;
-  const current = stored.startsWith(PREFIX_V2);
-  if (!current && !stored.startsWith(PREFIX_V1)) return stored;
+// Opens one encrypted value: v2 with the row's associated data, v1 without.
+// Null for anything that does not authenticate or is malformed.
+function openGithubPat(stored: string, userId: string, env: Env, current: boolean): string | null {
   const parts = stored.split(":");
   if (parts.length !== 4) return null;
   const key = deriveKey(env, current ? HKDF_INFO_V2 : HKDF_INFO_V1);
@@ -120,6 +111,37 @@ export function decryptGithubPat(
   } catch {
     return null;
   }
+}
+
+/**
+ * The stored value as a usable token, or null when there is none or it cannot
+ * be read (wrong or missing key, tampered or malformed value, a v2 value
+ * that belongs to another row). A v1 value is read without associated data. A
+ * value without a version prefix is legacy plaintext and is returned as it is.
+ *
+ * One more case, for a rollback: a release from before the row binding does
+ * not know v2 and, on first use and in its own sweep, encrypts each v2 value
+ * once more as if it were a plaintext token, i.e. as a v1 value whose
+ * plaintext is the v2 string. A v1 value that opens to a string starting with
+ * `v2:` is read as that wrapped value: it is opened once, as v2, with the same
+ * row's associated data, and the token inside is returned. Never the v2
+ * string itself, never a second level (an inner value that again opens to a
+ * `v2:` string, or a v2 outer value, is not unwrapped), and a wrapped value
+ * that belongs to another row fails like any other v2 value there. No GitHub
+ * token starts with `v2:`, and nobody without the key can make a v1 value.
+ */
+export function decryptGithubPat(
+  stored: string | null | undefined,
+  userId: string,
+  env: Env = process.env
+): string | null {
+  if (!stored) return null;
+  if (stored.startsWith(PREFIX_V2)) return openGithubPat(stored, userId, env, true);
+  if (!stored.startsWith(PREFIX_V1)) return stored;
+  const plain = openGithubPat(stored, userId, env, false);
+  if (plain === null || !plain.startsWith(PREFIX_V2)) return plain;
+  const inner = openGithubPat(plain, userId, env, true);
+  return inner !== null && !inner.startsWith(PREFIX_V2) ? inner : null;
 }
 
 type UpdateManyArgs = { where: { id: string; githubPat: string }; data: { githubPat: string } };

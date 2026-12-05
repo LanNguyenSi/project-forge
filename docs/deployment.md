@@ -246,13 +246,16 @@ re-cloning the checkout under another directory name had the same effect.
   development only) the sweep is skipped. A token used before the sweep
   reaches it is rewritten on that use.
   **What the binding covers:** a `v2:` value only reads in the row it was
-  written for. A row that still holds plaintext or `v1:` (not yet reached by
-  the sweep or a first use) is as exposed as before: such a value copied into
-  another row reads there, and the rewrite then binds it to that row. The
-  binding therefore holds once the sweep has run (the log line reports the
-  count, and a second start finds nothing left). The binding does not defend
-  against someone who holds the key and can write the database file: they can
-  encrypt a value for any row.
+  written for, and that is the only form the binding against copies is
+  complete for. The release still reads `v1:` (and plaintext), because rows
+  written before the upgrade hold it: a `v1:` value from any source, including
+  a backup or volume snapshot taken before the upgrade, still reads in any row
+  and the rewrite then binds it to that row. Such backups hold tokens that are
+  portable between rows, and running the sweep does not change that, because
+  the copy does not have to be in the live database. A later release that no
+  longer reads `v1:` closes this once every installation has swept. The binding
+  does not defend against someone who holds the key and can write the database
+  file either: they can encrypt a value for any row.
 
 ### Health check and logs
 
@@ -756,14 +759,21 @@ keeps the schema the newer release gave it.
   plaintext token as `v2:`, so after a rollback to such a release every user's
   GitHub is disconnected: the old code does not recognise `v2:` as encrypted,
   sends the value to GitHub as if it were the token, and publishing fails with
-  an invalid-token error. It does not heal by running the newer release again:
-  the old release's first use and its start-up sweep encrypt each `v2:` value
-  once more as if it were a plaintext token, and the newer release then reads
-  back the `v2:` string, not the token. Users reconnect GitHub (GitHub sign-in
-  or a PAT saved in Settings); that stores a token the old release can read and
-  the newer release rewrites as `v2:` on its next start. If a rollback must
-  stay possible, take a backup with `scripts/backup.sh` before the first start
-  of the newer release; restoring it also drops everything written since.
+  an invalid-token error. Its first use and its start-up sweep also encrypt
+  each `v2:` value once more as if it were a plaintext token (a `v1:` value
+  whose plaintext is the `v2:` string). Running the newer release again heals
+  those values: it opens the `v1:` layer, opens the `v2:` value inside once with
+  the same row's id, and rewrites the row as plain `v2:` on first use or in the
+  sweep. The limits: the key in effect must be the one the values were written
+  with; a wrapped value copied into another row reads as not connected there,
+  like any `v2:` value; only one level is opened, so a value that holds a
+  `v2:` string inside the `v2:` value does not read; a user who reconnected
+  GitHub during the rollback holds a token the old release wrote in its own
+  form, which the newer release reads as before. Users whose value does not
+  read connect GitHub again (GitHub sign-in or a PAT saved in Settings). If a
+  rollback must stay possible, take a backup with `scripts/backup.sh` before
+  the first start of the newer release; restoring it also drops everything
+  written since.
 
 - **A release before GitHub tokens were encrypted at rest** cannot read the
   encrypted `githubPat` values the newer release wrote (the first start of the

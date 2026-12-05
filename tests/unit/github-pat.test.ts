@@ -7,6 +7,17 @@ import {
   isEncryptedGithubPat,
   readGithubPat,
 } from "@/lib/github-pat";
+import {
+  WRAPPED_FOREIGN_INNER,
+  WRAPPED_GARBAGE,
+  WRAPPED_INNER,
+  WRAPPED_KEY,
+  WRAPPED_ROW,
+  WRAPPED_TOKEN,
+  WRAPPED_V1_TWICE,
+  WRAPPED_V2,
+  WRAPPED_V2_TWICE,
+} from "../helpers/github-pat-v1";
 
 const KEY = "k".repeat(64);
 const SECRET = "s".repeat(64);
@@ -312,6 +323,51 @@ describe("v1 values written by the earlier implementation", () => {
   });
 });
 
+describe("a v1 value that wraps a v2 value (left by a rollback)", () => {
+  const env = { GITHUB_PAT_ENCRYPTION_KEY: WRAPPED_KEY };
+
+  it("reads as the token inside, for the row the inner value belongs to", () => {
+    expect(decryptGithubPat(WRAPPED_V2, WRAPPED_ROW, env)).toBe(WRAPPED_TOKEN);
+  });
+
+  it("is null in another row and never returns the v2 string", () => {
+    for (const other of ["user-b", "", "USER-A", "user-a "]) {
+      const read = decryptGithubPat(WRAPPED_V2, other, env);
+      expect(read).toBeNull();
+    }
+  });
+
+  it("is null for garbage inside and for an inner value made under another key", () => {
+    expect(decryptGithubPat(WRAPPED_GARBAGE, WRAPPED_ROW, env)).toBeNull();
+    expect(decryptGithubPat(WRAPPED_FOREIGN_INNER, WRAPPED_ROW, env)).toBeNull();
+  });
+
+  it("is null without a key and under a wrong key", () => {
+    expect(decryptGithubPat(WRAPPED_V2, WRAPPED_ROW, {})).toBeNull();
+    expect(decryptGithubPat(WRAPPED_V2, WRAPPED_ROW, { GITHUB_PAT_ENCRYPTION_KEY: KEY })).toBeNull();
+  });
+
+  it("unwraps one level only", () => {
+    // An inner v2 value that again holds a v2 string is not opened a second time.
+    expect(decryptGithubPat(WRAPPED_V2_TWICE, WRAPPED_ROW, env)).toBeNull();
+    // A v1 inside a v1 is not unwrapped: the outer value opens to the inner v1 string.
+    const read = decryptGithubPat(WRAPPED_V1_TWICE, WRAPPED_ROW, env);
+    expect(read).not.toBe(WRAPPED_TOKEN);
+    expect(read).toMatch(/^v1:/);
+  });
+
+  it("is never applied to a v2 outer value", () => {
+    // A v2 value whose plaintext is a v2 or v1 string is returned as that string, not opened further.
+    expect(decryptGithubPat(encryptGithubPat(WRAPPED_INNER, WRAPPED_ROW, env), WRAPPED_ROW, env)).toBe(WRAPPED_INNER);
+    expect(decryptGithubPat(encryptGithubPat(WRAPPED_V2, WRAPPED_ROW, env), WRAPPED_ROW, env)).toBe(WRAPPED_V2);
+  });
+
+  it("the inner value alone still reads for its own row only", () => {
+    expect(decryptGithubPat(WRAPPED_INNER, WRAPPED_ROW, env)).toBe(WRAPPED_TOKEN);
+    expect(decryptGithubPat(WRAPPED_INNER, "user-b", env)).toBeNull();
+  });
+});
+
 describe("readGithubPat", () => {
   function client() {
     return { user: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) } };
@@ -378,6 +434,33 @@ describe("readGithubPat", () => {
     try {
       const c = client();
       expect(await readGithubPat({ id: "u1", githubPat: "ghp_legacyPlain" }, c)).toBe("ghp_legacyPlain");
+      expect(c.user.updateMany).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("heals a v1 value that wraps a v2 value: the token, one rewrite as v2 with a compare-and-swap on the outer value", async () => {
+    vi.stubEnv("GITHUB_PAT_ENCRYPTION_KEY", WRAPPED_KEY);
+    try {
+      const c = client();
+      expect(await readGithubPat({ id: WRAPPED_ROW, githubPat: WRAPPED_V2 }, c)).toBe(WRAPPED_TOKEN);
+      expect(c.user.updateMany).toHaveBeenCalledTimes(1);
+      const args = c.user.updateMany.mock.calls[0][0];
+      expect(args.where).toEqual({ id: WRAPPED_ROW, githubPat: WRAPPED_V2 });
+      expect(args.data.githubPat).toMatch(/^v2:/);
+      expect(decryptGithubPat(args.data.githubPat, WRAPPED_ROW)).toBe(WRAPPED_TOKEN);
+      expect(decryptGithubPat(args.data.githubPat, "user-b")).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reads a wrapped value of another row as not connected and writes nothing", async () => {
+    vi.stubEnv("GITHUB_PAT_ENCRYPTION_KEY", WRAPPED_KEY);
+    try {
+      const c = client();
+      expect(await readGithubPat({ id: "user-b", githubPat: WRAPPED_V2 }, c)).toBeNull();
       expect(c.user.updateMany).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
