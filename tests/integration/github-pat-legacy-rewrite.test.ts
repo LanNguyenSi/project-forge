@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PrismaClient } from "@prisma/client";
 import { decryptGithubPat, encryptGithubPat, readGithubPat } from "@/lib/github-pat";
+import { encryptGithubPatV1 } from "../helpers/github-pat-v1";
 
 /**
- * A token stored before encryption existed (plaintext, no `v1:` prefix) is
- * rewritten encrypted on its first use, against a real SQLite file built from
- * the committed migrations. The rewrite is a compare-and-swap on the value the
- * caller read, so it is idempotent and never overwrites a token written in
- * between.
+ * A token stored before encryption existed (plaintext) or in the v1 form (not
+ * bound to a row) is rewritten as v2, bound to its row, on its first use,
+ * against a real SQLite file built from the committed migrations. The rewrite
+ * is a compare-and-swap on the value the caller read, so it is idempotent and
+ * never overwrites a token written in between.
  */
 
 const ROOT = path.join(__dirname, "..", "..");
@@ -45,15 +46,17 @@ beforeEach(async () => {
 const stored = async (id: string) => (await db.user.findUniqueOrThrow({ where: { id } })).githubPat;
 
 describe("legacy plaintext githubPat", () => {
-  it("is rewritten encrypted on first use, and no plaintext remains", async () => {
+  it("is rewritten as v2 on first use, and no plaintext remains", async () => {
     const user = await db.user.create({ data: { email: "legacy@example.com", githubPat: "ghp_legacyPlainToken" } });
 
     expect(await readGithubPat(user, db)).toBe("ghp_legacyPlainToken");
 
     const after = await stored(user.id);
-    expect(after).toMatch(/^v1:/);
+    expect(after).toMatch(/^v2:/);
     expect(after).not.toContain("ghp_legacyPlainToken");
-    expect(decryptGithubPat(after)).toBe("ghp_legacyPlainToken");
+    expect(decryptGithubPat(after, user.id)).toBe("ghp_legacyPlainToken");
+    // Bound to this row: the same value does not read under another id.
+    expect(decryptGithubPat(after, "another-user")).toBeNull();
   });
 
   it("is idempotent: a second use leaves the encrypted value as it is", async () => {
@@ -69,7 +72,7 @@ describe("legacy plaintext githubPat", () => {
   it("does not overwrite a token written after the legacy value was read", async () => {
     const user = await db.user.create({ data: { email: "race@example.com", githubPat: "ghp_oldPlain" } });
     // A reconnect (or a legacy-row claim) commits between the read and the rewrite.
-    const newer = encryptGithubPat("gho_newOwner");
+    const newer = encryptGithubPat("gho_newOwner", user.id);
     await db.user.update({ where: { id: user.id }, data: { githubPat: newer } });
 
     expect(await readGithubPat(user, db)).toBe("ghp_oldPlain");
@@ -86,7 +89,50 @@ describe("legacy plaintext githubPat", () => {
       await other.$disconnect();
     }
     const after = await stored(user.id);
-    expect(after).toMatch(/^v1:/);
-    expect(decryptGithubPat(after)).toBe("ghp_concurrent");
+    expect(after).toMatch(/^v2:/);
+    expect(decryptGithubPat(after, user.id)).toBe("ghp_concurrent");
+  });
+});
+
+describe("v1 githubPat", () => {
+  const v1 = () => encryptGithubPatV1("gho_v1Token", { NEXTAUTH_SECRET: "legacy-rewrite-test-secret" });
+
+  it("is rewritten as v2 on first use, bound to its row", async () => {
+    const user = await db.user.create({ data: { email: "v1@example.com", githubPat: v1() } });
+
+    expect(await readGithubPat(user, db)).toBe("gho_v1Token");
+
+    const after = await stored(user.id);
+    expect(after).toMatch(/^v2:/);
+    expect(decryptGithubPat(after, user.id)).toBe("gho_v1Token");
+    expect(decryptGithubPat(after, "another-user")).toBeNull();
+  });
+
+  it("is idempotent: a second use leaves the v2 value as it is", async () => {
+    const user = await db.user.create({ data: { email: "v1twice@example.com", githubPat: v1() } });
+    await readGithubPat(user, db);
+    const first = await stored(user.id);
+
+    const reread = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(await readGithubPat(reread, db)).toBe("gho_v1Token");
+    expect(await stored(user.id)).toBe(first);
+  });
+
+  it("does not overwrite a token written after the v1 value was read", async () => {
+    const user = await db.user.create({ data: { email: "v1race@example.com", githubPat: v1() } });
+    const newer = encryptGithubPat("gho_newOwner", user.id);
+    await db.user.update({ where: { id: user.id }, data: { githubPat: newer } });
+
+    expect(await readGithubPat(user, db)).toBe("gho_v1Token");
+    expect(await stored(user.id)).toBe(newer);
+  });
+
+  it("a v2 value copied from another row reads as not connected and is not rewritten", async () => {
+    const owner = await db.user.create({ data: { email: "owner@example.com" } });
+    const copied = encryptGithubPat("gho_ownerToken", owner.id);
+    const other = await db.user.create({ data: { email: "copy@example.com", githubPat: copied } });
+
+    expect(await readGithubPat(other, db)).toBeNull();
+    expect(await stored(other.id)).toBe(copied);
   });
 });

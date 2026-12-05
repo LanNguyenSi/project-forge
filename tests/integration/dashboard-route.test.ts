@@ -194,7 +194,7 @@ describe("GET /api/dashboard", () => {
       user.findUnique.mockResolvedValue({
         id: "user-1",
         email: "u@test.com",
-        githubPat: encryptGithubPat("ghp_current"),
+        githubPat: encryptGithubPat("ghp_current", "user-1"),
         apiTokens: [],
       });
       expect((await (await GET()).json()).user.githubPatConnected).toBe(true);
@@ -202,7 +202,7 @@ describe("GET /api/dashboard", () => {
       user.findUnique.mockResolvedValue({
         id: "user-1",
         email: "u@test.com",
-        githubPat: encryptGithubPat("ghp_oldKey", { NEXTAUTH_SECRET: "the-previous-secret" }),
+        githubPat: encryptGithubPat("ghp_oldKey", "user-1", { NEXTAUTH_SECRET: "the-previous-secret" }),
         apiTokens: [],
       });
       expect((await (await GET()).json()).user.githubPatConnected).toBe(false);

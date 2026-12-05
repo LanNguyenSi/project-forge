@@ -68,6 +68,11 @@ function githubEmailLookupFails() {
   emailsFetch.mockImplementation(async () => new Response("{}", { status: 502 }));
 }
 
+// The ids of the rows a user.update touched, in order.
+function updatedIds(): string[] {
+  return user.update.mock.calls.map((call) => call[0].where.id as string);
+}
+
 function uniqueViolation(target: string[]) {
   return Object.assign(new Error("Unique constraint failed"), { code: "P2002", meta: { target } });
 }
@@ -95,6 +100,14 @@ describe("POST /api/auth/register-from-project-pilot", () => {
     emailsFetch.mockReset();
     githubLists([]);
     vi.stubGlobal("fetch", emailsFetch);
+    // The create path makes the row without the token and then sets it, bound
+    // to the new row's id, in the same transaction: by default the update
+    // hands back the row with what was written.
+    user.update.mockReset();
+    user.update.mockImplementation(async ({ where, data }: { where: { id: string }; data: object }) => ({
+      id: where.id,
+      ...data,
+    }));
   });
 
   afterEach(() => {
@@ -190,10 +203,13 @@ describe("POST /api/auth/register-from-project-pilot", () => {
       expect(user.create).toHaveBeenCalledTimes(1);
       const data = user.create.mock.calls[0][0].data;
       expect(data).toMatchObject({ githubId: "123", githubLogin: "newcomer", email: "github-123@noreply" });
-      expect(decryptGithubPat(data.githubPat)).toBe("gho_owner");
+      // The create carries no token: it is set afterwards, bound to the new row.
+      expect(data).not.toHaveProperty("githubPat");
+      expect(user.update.mock.calls[0][0].where).toEqual({ id: "user-new" });
+      expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat, "user-new")).toBe("gho_owner");
       // The password row is neither written nor handed a token, and the new
       // token belongs to the new row.
-      expect(user.update).not.toHaveBeenCalled();
+      expect(updatedIds()).toEqual(["user-new"]);
       expect(user.updateMany).not.toHaveBeenCalled();
       // The last lookup asks the placeholder, not the GitHub email again.
       expect(user.findUnique.mock.calls.map((c) => c[0].where)).toEqual([
@@ -445,7 +461,7 @@ describe("POST /api/auth/register-from-project-pilot", () => {
       const call = user.update.mock.calls[0][0];
       expect(call.where).toEqual({ id: "user-raced" });
       expect(call.data.email).toBe("web@example.com");
-      expect(decryptGithubPat(call.data.githubPat)).toBe("gho_owner");
+      expect(decryptGithubPat(call.data.githubPat, "user-raced")).toBe("gho_owner");
       expect(apiToken.create.mock.calls[0][0].data).toMatchObject({ userId: "user-raced" });
     });
 
@@ -681,7 +697,12 @@ describe("POST /api/auth/register-from-project-pilot", () => {
     await POST(makeReq({ githubAccessToken: "gho_oauth_token", githubLogin: "newbie" }));
 
     expect(user.create).toHaveBeenCalledTimes(1);
-    expect(decryptGithubPat(user.create.mock.calls[0][0].data.githubPat)).toBe("gho_oauth_token");
+    expect(user.create.mock.calls[0][0].data).not.toHaveProperty("githubPat");
+    expect(user.update).toHaveBeenCalledTimes(1);
+    expect(user.update.mock.calls[0][0].where).toEqual({ id: "user-1" });
+    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat, "user-1")).toBe("gho_oauth_token");
+    // Created and bound in one transaction.
+    expect(prisma.$transaction).toHaveBeenCalled();
   });
 
   it("backfills githubPat on an existing user that has none yet", async () => {
@@ -703,7 +724,7 @@ describe("POST /api/auth/register-from-project-pilot", () => {
     await POST(makeReq({ githubAccessToken: "gho_fresh_token" }));
 
     expect(user.update).toHaveBeenCalledTimes(1);
-    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat)).toBe("gho_fresh_token");
+    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat, "user-existing")).toBe("gho_fresh_token");
   });
 
   it("treats an empty-string githubPat as 'none' and backfills it", async () => {
@@ -724,7 +745,7 @@ describe("POST /api/auth/register-from-project-pilot", () => {
 
     await POST(makeReq({ githubAccessToken: "gho_backfilled" }));
 
-    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat)).toBe("gho_backfilled");
+    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat, "user-existing")).toBe("gho_backfilled");
   });
 
   it("refreshes an existing OAuth (gho_) githubPat so scope upgrades propagate", async () => {
@@ -746,7 +767,7 @@ describe("POST /api/auth/register-from-project-pilot", () => {
 
     await POST(makeReq({ githubAccessToken: "gho_new_token_with_workflow" }));
 
-    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat)).toBe("gho_new_token_with_workflow");
+    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat, "user-existing")).toBe("gho_new_token_with_workflow");
   });
 
   it("does NOT overwrite a manually-set fine-grained (github_pat_) githubPat", async () => {
@@ -800,9 +821,12 @@ describe("POST /api/auth/register-from-project-pilot", () => {
 
     await POST(makeReq({ githubAccessToken: "gho_oauth_token" }));
 
-    const stored = user.create.mock.calls[0][0].data.githubPat as string;
-    expect(stored).toMatch(/^v1:/);
+    const stored = user.update.mock.calls[0][0].data.githubPat as string;
+    expect(stored).toMatch(/^v2:/);
     expect(stored).not.toContain("gho_oauth_token");
+    expect(decryptGithubPat(stored, "user-new")).toBe("gho_oauth_token");
+    // Bound to the new row: it does not read under another id.
+    expect(decryptGithubPat(stored, "user-other")).toBeNull();
   });
 
   it("refreshes an encrypted OAuth (gho_) githubPat", async () => {
@@ -811,15 +835,16 @@ describe("POST /api/auth/register-from-project-pilot", () => {
       id: "user-existing",
       githubId: "99",
       email: null,
-      githubPat: encryptGithubPat("gho_old_encrypted"),
+      githubPat: encryptGithubPat("gho_old_encrypted", "user-existing"),
     });
     user.update.mockResolvedValue({ id: "user-existing" });
 
     await POST(makeReq({ githubAccessToken: "gho_new_after_encryption" }));
 
     const stored = user.update.mock.calls[0][0].data.githubPat as string;
-    expect(stored).toMatch(/^v1:/);
-    expect(decryptGithubPat(stored)).toBe("gho_new_after_encryption");
+    expect(stored).toMatch(/^v2:/);
+    expect(decryptGithubPat(stored, "user-existing")).toBe("gho_new_after_encryption");
+    expect(decryptGithubPat(stored, "user-other")).toBeNull();
   });
 
   it("preserves an encrypted manual (ghp_) githubPat", async () => {
@@ -828,7 +853,7 @@ describe("POST /api/auth/register-from-project-pilot", () => {
       id: "user-existing",
       githubId: "99",
       email: null,
-      githubPat: encryptGithubPat("ghp_manual_encrypted"),
+      githubPat: encryptGithubPat("ghp_manual_encrypted", "user-existing"),
     });
     user.update.mockResolvedValue({ id: "user-existing" });
 
@@ -843,13 +868,13 @@ describe("POST /api/auth/register-from-project-pilot", () => {
       id: "user-existing",
       githubId: "99",
       email: null,
-      githubPat: encryptGithubPat("ghp_manual_old_key", { NEXTAUTH_SECRET: "the-previous-secret" }),
+      githubPat: encryptGithubPat("ghp_manual_old_key", "user-existing", { NEXTAUTH_SECRET: "the-previous-secret" }),
     });
     user.update.mockResolvedValue({ id: "user-existing" });
 
     await POST(makeReq({ githubAccessToken: "gho_reconnected" }));
 
-    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat)).toBe("gho_reconnected");
+    expect(decryptGithubPat(user.update.mock.calls[0][0].data.githubPat, "user-existing")).toBe("gho_reconnected");
   });
 
   it("re-encrypts a preserved legacy plaintext manual PAT in place", async () => {
@@ -868,7 +893,8 @@ describe("POST /api/auth/register-from-project-pilot", () => {
     expect(user.updateMany).toHaveBeenCalledTimes(1);
     const args = user.updateMany.mock.calls[0][0];
     expect(args.where).toEqual({ id: "user-existing", githubPat: "ghp_legacy_plain" });
-    expect(decryptGithubPat(args.data.githubPat)).toBe("ghp_legacy_plain");
+    expect(args.data.githubPat).toMatch(/^v2:/);
+    expect(decryptGithubPat(args.data.githubPat, "user-existing")).toBe("ghp_legacy_plain");
   });
 
   it("never leaks the GitHub access-token in response bodies (including errors)", async () => {

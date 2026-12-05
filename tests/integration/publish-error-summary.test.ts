@@ -241,7 +241,7 @@ describe("POST /api/publish (legacy): encrypted githubPat", () => {
     vi.stubEnv("NEXTAUTH_SECRET", "session-publish-test-secret");
     const sessionId = "a1111111-0000-4000-8000-000000000008";
     await setupSession(sessionId);
-    mFindUnique.mockResolvedValue({ id: "user-1", githubPat: encryptGithubPat(PLAIN) } as never);
+    mFindUnique.mockResolvedValue({ id: "user-1", githubPat: encryptGithubPat(PLAIN, "user-1") } as never);
     // Stop at the first GitHub call: the header it carries is what counts.
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("stop"));
     try {
@@ -260,7 +260,7 @@ describe("POST /api/publish (legacy): encrypted githubPat", () => {
     await setupSession(sessionId);
     mFindUnique.mockResolvedValue({
       id: "user-1",
-      githubPat: encryptGithubPat(PLAIN, { NEXTAUTH_SECRET: "the-previous-secret" }),
+      githubPat: encryptGithubPat(PLAIN, "user-1", { NEXTAUTH_SECRET: "the-previous-secret" }),
     } as never);
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     try {

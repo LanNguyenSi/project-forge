@@ -95,13 +95,21 @@ import { decryptGithubPat } from "@/lib/github-pat";
 // stays as it is), so the assertions below compare token values.
 // The raw column holds the encrypted form, never the token itself.
 function expectStoredEncrypted(r: Row | undefined, token: string) {
-  expect(r?.githubPat).toMatch(/^v1:/);
+  expect(r?.githubPat).toMatch(/^v2:/);
   expect(r?.githubPat).not.toContain(token);
+  // Bound to the row it is stored in: it reads there and nowhere else.
+  expect(decryptGithubPat(r?.githubPat, r?.id ?? "")).toBe(token);
+  expect(decryptGithubPat(r?.githubPat, `not-${r?.id}`)).toBeNull();
+}
+
+// The ids of the rows a user.update touched, in order.
+function updatedIds(): string[] {
+  return store.user.update.mock.calls.map((call) => call[0].where.id);
 }
 
 function plain(r: Row | undefined): Row {
   if (!r) throw new Error("no such row");
-  return { ...r, githubPat: decryptGithubPat(r.githubPat) };
+  return { ...r, githubPat: decryptGithubPat(r.githubPat, r.id) };
 }
 
 const REFUSED = "/login?error=OAuthAccountNotLinked";
@@ -204,9 +212,11 @@ describe("GitHub sign-in account matching", () => {
     // The password row: nothing written, no token, no revocation, no cutoff.
     expect(plain(rows[0])).toEqual(before);
     expect(plain(rows[0]).githubPat).toBe("ghp_manual");
-    expect(store.user.update).not.toHaveBeenCalled();
+    // The only write after the create is the token on the new row, in the
+    // transaction of the create; nothing is claimed or revoked.
+    expect(updatedIds()).toEqual([rows[1].id]);
     expect(store.user.updateMany).not.toHaveBeenCalled();
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.apiToken.updateMany).not.toHaveBeenCalled();
     // The identity row: placeholder email, no password, the token only here.
     expect(store.user.create).toHaveBeenCalledTimes(1);
@@ -327,7 +337,7 @@ describe("GitHub sign-in account matching", () => {
       githubPat: "gho_new",
     });
     // Stored encrypted, never as the token itself.
-    expect(rows[0].githubPat).toMatch(/^v1:/);
+    expect(rows[0].githubPat).toMatch(/^v2:/);
     expect(user.id).toBe(rows[0].id);
   });
 
@@ -525,7 +535,7 @@ describe("GitHub sign-in email verification", () => {
       githubOwner: "github-1001",
     });
     expect(user.id).toBe(rows[1].id);
-    expect(store.user.update).not.toHaveBeenCalled();
+    expect(updatedIds()).toEqual([rows[1].id]);
     expect(store.user.updateMany).not.toHaveBeenCalled();
   });
 
