@@ -292,7 +292,7 @@ it; mismatched values cause `app` to get 401s from `planforge`.
 Both services set `mem_limit`, `cpus` and `pids_limit` (Compose v2 service
 keys, enforced by `docker compose` on a non-swarm deploy): `app` gets `1g`,
 `2` and `512`, `planforge` gets `512m`, `1` and `512`. The memory limits are
-about 2x the production memory peaks measured with `docker stats` (app
+about 2x the production memory peaks read from cgroup `memory.peak` (app
 177 MiB, planforge 60 MiB), with a 1 GiB floor for the app; Node reads the
 cgroup memory limit for its default heap, so no `NODE_OPTIONS` change is
 needed. Read current usage with `docker stats --no-stream` (the `MEM USAGE /

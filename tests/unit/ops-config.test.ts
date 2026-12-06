@@ -524,8 +524,8 @@ describe("docker-compose.yml resource limits", () => {
   const PLANFORGE_CPUS = 1;
   const PLANFORGE_PIDS_LIMIT = 512;
 
-  // Memory peaks measured in production with `docker stats --no-stream`
-  // (peak of the memory counter per container): app 177 MiB, planforge
+  // Memory peaks read in production from the cgroup memory.peak
+  // counter of each container: app 177 MiB, planforge
   // 60 MiB. The deployed limits are about 2x these peaks (1 GiB floor for
   // the app); this floor keeps normal work (a publish batch, a large
   // scaffold) clear of an OOM kill even if a limit is retuned downward.
