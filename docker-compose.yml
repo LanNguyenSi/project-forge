@@ -120,6 +120,17 @@ services:
     networks:
       - traefik
     restart: unless-stopped
+    # Resource limits (Compose v2 service keys, enforced by `docker compose`
+    # on a non-swarm deploy). The memory limit is about 2x the production peak
+    # read from cgroup memory.peak (app: 177 MiB), with a 1 GiB floor for the
+    # app; cpus bounds the CPU share and pids_limit caps the process tree, so
+    # a runaway service cannot starve the host. At the memory limit the kernel
+    # OOM-kills the container and `restart: unless-stopped` starts it again:
+    # a generate or publish in flight is lost, the next one works
+    # (docs/deployment.md, "Resource limits").
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 512
 
   # ── agent-planforge HTTP service (ADR-0002) ───────────────────────────
   #
@@ -184,6 +195,16 @@ services:
     networks:
       - traefik
     restart: unless-stopped
+    # Resource limits, the same keys and the same reasoning as the app service
+    # above: the memory limit is about 2x the production peak read from
+    # cgroup memory.peak (planforge: 60 MiB, headroom for scaffold runs), cpus
+    # bounds the CPU share and pids_limit caps the process tree. At the memory
+    # limit the container is OOM-killed and `restart: unless-stopped` starts
+    # it again, and the scaffold run in flight is lost
+    # (docs/deployment.md, "Resource limits").
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 512
 
 volumes:
   forge_tmp:

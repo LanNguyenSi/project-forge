@@ -278,28 +278,11 @@ describe("scrubSecrets URL look-alikes and huge separator runs", () => {
  * 10 passes (10 x 200 KB, the same total size as one 2 MB pass) and compared
  * with one pass over 2 MB; the minimum of 5 rounds is taken on each side.
  * Linear patterns land near 1, a quadratic one near 10, and the test fails at
- * 5. Only the ratio is asserted, with no absolute time ceiling. This applies
- * to the two widened-pattern tests that use expectRatioLinear; the three older
- * tests keep expectNearLinear, its 20x ratio and its ceiling, and those still
- * flake under heavy load.
+ * 5. Only the ratio is asserted, with no absolute time ceiling. Every test
+ * here uses it: a single small pass against a single large one, bounded at
+ * 20x for a 10x size ratio, left only 2x headroom and failed on CI runners.
  */
-function minElapsedMs(build: () => string): number {
-  let best = Number.POSITIVE_INFINITY;
-  for (let run = 0; run < 3; run++) {
-    const input = build();
-    const t0 = performance.now();
-    scrubSecrets(input);
-    best = Math.min(best, performance.now() - t0);
-  }
-  return best;
-}
-
 const repeated = (unit: string, bytes: number) => unit.repeat(Math.ceil(bytes / unit.length));
-
-function expectNearLinear(smallMs: number, largeMs: number): void {
-  expect(largeMs).toBeLessThan(smallMs * 20);
-  expect(largeMs).toBeLessThan(2000);
-}
 
 /** Ratio of one pass over `large` to 10 passes over `small`; near 1 when linear. */
 function scalingRatio(small: string, large: string): number {
@@ -327,9 +310,7 @@ describe("scrubSecrets new pattern time budgets (scaling, not absolute)", () => 
     const large = repeated(unit, 2000 * 1024);
     expect(large.length).toBeGreaterThanOrEqual(2000 * 1024);
     expect(scrubSecrets(large)).toContain("my_ghs_***");
-    const smallMs = minElapsedMs(() => small);
-    const largeMs = minElapsedMs(() => large);
-    expectNearLinear(smallMs, largeMs);
+    expectRatioLinear(small, large);
   });
 
   it("scales linearly on 2 MB of github_pat_ token shapes", () => {
@@ -338,9 +319,7 @@ describe("scrubSecrets new pattern time budgets (scaling, not absolute)", () => 
     const large = repeated(unit, 2000 * 1024);
     expect(large.length).toBeGreaterThanOrEqual(2000 * 1024);
     expect(scrubSecrets(large)).toContain("x_github_pat_***");
-    const smallMs = minElapsedMs(() => small);
-    const largeMs = minElapsedMs(() => large);
-    expectNearLinear(smallMs, largeMs);
+    expectRatioLinear(small, large);
   });
 
   it("scales linearly on 2 MB of near-miss context shapes and matches nothing", () => {
@@ -372,9 +351,7 @@ describe("scrubSecrets new pattern time budgets (scaling, not absolute)", () => 
     const large = build(2000 * 1024);
     expect(large.length).toBeGreaterThanOrEqual(2000 * 1024);
     expect(scrubSecrets(large)).toBe(large);
-    const smallMs = minElapsedMs(() => small);
-    const largeMs = minElapsedMs(() => large);
-    expectNearLinear(smallMs, largeMs);
+    expectRatioLinear(small, large);
   });
 
   it("scales linearly on adversarial repeats of the widened context pattern", () => {
