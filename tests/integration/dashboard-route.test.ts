@@ -39,6 +39,7 @@ import { getServerSession } from "next-auth";
 import { prisma } from "@/lib/db";
 import { GET } from "@/app/api/dashboard/route";
 import { encryptGithubPat } from "@/lib/github-pat";
+import { encryptGithubPatV1, WRAPPED_KEY, WRAPPED_ROW, WRAPPED_V2 } from "../helpers/github-pat-v1";
 
 const mGetSession = vi.mocked(getServerSession);
 
@@ -205,6 +206,28 @@ describe("GET /api/dashboard", () => {
         githubPat: encryptGithubPat("ghp_oldKey", "user-1", { NEXTAUTH_SECRET: "the-previous-secret" }),
         apiTokens: [],
       });
+      expect((await (await GET()).json()).user.githubPatConnected).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("200 returns githubPatConnected: false for a row that holds a v1 value, whatever key is set, and never the value", async () => {
+    mGetSession.mockResolvedValue(AUTHED_SESSION as never);
+    const secret = "dashboard-route-test-secret";
+    const v1 = encryptGithubPatV1("ghp_retiredV1Token", { NEXTAUTH_SECRET: secret });
+    vi.stubEnv("NEXTAUTH_SECRET", secret);
+    try {
+      for (const githubPat of [v1, WRAPPED_V2]) {
+        user.findUnique.mockResolvedValue({ id: WRAPPED_ROW, email: "u@test.com", githubPat, apiTokens: [] });
+        const text = await (await GET()).text();
+        expect(JSON.parse(text).user.githubPatConnected).toBe(false);
+        expect(text).not.toContain("ghp_retiredV1Token");
+        expect(text).not.toContain(githubPat);
+      }
+      // The wrapped fixture was made under its own key; the same holds under it.
+      vi.stubEnv("GITHUB_PAT_ENCRYPTION_KEY", WRAPPED_KEY);
+      user.findUnique.mockResolvedValue({ id: WRAPPED_ROW, email: "u@test.com", githubPat: WRAPPED_V2, apiTokens: [] });
       expect((await (await GET()).json()).user.githubPatConnected).toBe(false);
     } finally {
       vi.unstubAllEnvs();

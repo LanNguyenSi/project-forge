@@ -258,28 +258,19 @@ describe("a value copied into another user's row", () => {
   });
 });
 
-describe("a value a rollback wrapped (v1 of a v2 value)", () => {
+describe("a value a rollback wrapped (v1 of a v2 value) is no longer read", () => {
   const env = () => vi.stubEnv("GITHUB_PAT_ENCRYPTION_KEY", WRAPPED_KEY);
 
-  it("reads as connected with the real token, and the broker refreshes it like any OAuth token", async () => {
+  it("reads as not connected in its own row, and the row is not rewritten", async () => {
     env();
     const row = await db.user.create({
-      data: { id: WRAPPED_ROW, email: "healed@example.com", githubId: "2100", githubPat: WRAPPED_V2 },
+      data: { id: WRAPPED_ROW, email: "wrapped@example.com", githubId: "2100", githubPat: WRAPPED_V2 },
     });
 
     current.userId = row.id;
-    expect((await (await dashboardGET()).json()).user.githubPatConnected).toBe(true);
-    const kind = await (await patGET()).json();
-    expect(kind).toEqual({ ok: true, connected: true, kind: "oauth" });
-
-    // The token is a gho_ token, so the broker replaces it (a manual PAT would be kept).
-    const res = await brokerCall({ githubId: 2100, login: "healed", email: "healed@example.com", accessToken: "gho_refreshed" });
-
-    expect(res.status).toBe(200);
-    expect(res.body.userId).toBe(row.id);
-    const stored = await storedOf(row.id);
-    expect(stored).toMatch(/^v2:/);
-    expect(decryptGithubPat(stored, row.id)).toBe("gho_refreshed");
+    expect((await (await dashboardGET()).json()).user.githubPatConnected).toBe(false);
+    expect(await patGET().then((r) => r.json())).toEqual({ ok: true, connected: false, kind: null });
+    expect(await storedOf(row.id)).toBe(WRAPPED_V2);
   });
 
   it("reads as not connected in another row, and the row is not rewritten", async () => {
@@ -290,5 +281,20 @@ describe("a value a rollback wrapped (v1 of a v2 value)", () => {
     expect((await (await dashboardGET()).json()).user.githubPatConnected).toBe(false);
     expect(await patGET().then((r) => r.json())).toEqual({ ok: true, connected: false, kind: null });
     expect(await storedOf(other.id)).toBe(WRAPPED_V2);
+  });
+
+  it("the broker stores the fresh OAuth token over it, as it does for a user without a readable token", async () => {
+    env();
+    const row = await db.user.create({
+      data: { id: WRAPPED_ROW, email: "refresh@example.com", githubId: "2100", githubPat: WRAPPED_V2 },
+    });
+
+    const res = await brokerCall({ githubId: 2100, login: "refresh", email: "refresh@example.com", accessToken: "gho_refreshed" });
+
+    expect(res.status).toBe(200);
+    expect(res.body.userId).toBe(row.id);
+    const stored = await storedOf(row.id);
+    expect(stored).toMatch(/^v2:/);
+    expect(decryptGithubPat(stored, row.id)).toBe("gho_refreshed");
   });
 });

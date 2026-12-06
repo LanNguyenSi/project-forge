@@ -11,15 +11,15 @@ import {
   WRAPPED_GARBAGE,
   WRAPPED_KEY,
   WRAPPED_ROW,
-  WRAPPED_TOKEN,
   WRAPPED_V2,
 } from "../helpers/github-pat-v1";
 
 /**
  * The start-up sweep against a real SQLite file built from the committed
- * migrations: every legacy plaintext and v1 githubPat is rewritten as v2,
- * bound to its row, in batches; a v2 row and a null row stay as they are, and
- * a second sweep or a reconnect in between is never overwritten.
+ * migrations: every legacy plaintext githubPat is rewritten as v2, bound to
+ * its row, in batches; a v2 row, a null row and a row in the retired v1 form
+ * stay as they are (the v1 rows are only counted), and a second sweep or a
+ * reconnect in between is never overwritten.
  */
 
 const ROOT = path.join(__dirname, "..", "..");
@@ -74,68 +74,78 @@ function expectAllLegacyEncrypted(after: Record<string, string | null>) {
 }
 
 describe("sweepLegacyGithubPats", () => {
-  it("rewrites v1 rows as v2, bound to their rows, and does not miss them in the query", async () => {
+  it("counts v1 rows and leaves them as they are, in every batch, while plaintext beside them is rewritten", async () => {
     await db.user.deleteMany();
-    const tokens: Record<string, string> = { "v1-a": "gho_v1A", "v1-b": "ghp_v1B", "v1-c": "gho_v1C" };
-    for (const [id, token] of Object.entries(tokens)) {
-      await db.user.create({ data: { id, email: `${id}@example.com`, githubPat: encryptGithubPatV1(token, ENV) } });
+    const v1Rows: Record<string, string> = {};
+    for (const [id, token] of Object.entries({ "v1-a": "gho_v1A", "v1-b": "ghp_v1B", "v1-c": "gho_v1C" })) {
+      v1Rows[id] = encryptGithubPatV1(token, ENV);
+      await db.user.create({ data: { id, email: `${id}@example.com`, githubPat: v1Rows[id] } });
     }
     const v2 = encryptGithubPat("ghp_alreadyV2", "v2-row", ENV);
     await db.user.create({ data: { id: "v2-row", email: "v2@example.com", githubPat: v2 } });
     await db.user.create({ data: { id: "plain", email: "plain@example.com", githubPat: "ghp_plainBeside" } });
 
-    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 4, failed: 0 });
+    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 1, failed: 0, retiredV1: 3 });
 
     const after = await pats();
-    for (const [id, token] of Object.entries(tokens)) {
-      expect(after[id]).toMatch(/^v2:/);
-      expect(decryptGithubPat(after[id], id, ENV)).toBe(token);
-      expect(decryptGithubPat(after[id], "someone-else", ENV)).toBeNull();
-    }
+    for (const [id, value] of Object.entries(v1Rows)) expect(after[id]).toBe(value);
     expect(decryptGithubPat(after.plain, "plain", ENV)).toBe("ghp_plainBeside");
     expect(after["v2-row"]).toBe(v2);
-    // A second pass finds nothing left.
-    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 0, failed: 0 });
+    // A second pass rewrites nothing and counts the same rows again.
+    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 0, failed: 0, retiredV1: 3 });
+    expect(await pats()).toEqual(after);
   });
 
-  it("heals rows a rollback wrapped (v1 of a v2 value) for their own row and leaves the others as they are", async () => {
+  it("handles one row of each kind: plaintext rewritten, v1, v2 and an unreadable v2 untouched", async () => {
+    await db.user.deleteMany();
+    const v1 = encryptGithubPatV1("gho_v1Only", ENV);
+    const v2 = encryptGithubPat("gho_v2Own", "v2-row", ENV);
+    const unreadable = encryptGithubPat("gho_otherKey", "lost", { NEXTAUTH_SECRET: "another-secret" });
+    await db.user.create({ data: { id: "plain", email: "plain@example.com", githubPat: "ghp_plainOnly" } });
+    await db.user.create({ data: { id: "v1-row", email: "v1@example.com", githubPat: v1 } });
+    await db.user.create({ data: { id: "v2-row", email: "v2@example.com", githubPat: v2 } });
+    await db.user.create({ data: { id: "lost", email: "lost@example.com", githubPat: unreadable } });
+
+    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 1, failed: 0, retiredV1: 1 });
+
+    const after = await pats();
+    expect(decryptGithubPat(after.plain, "plain", ENV)).toBe("ghp_plainOnly");
+    expect(after["v1-row"]).toBe(v1);
+    expect(after["v2-row"]).toBe(v2);
+    expect(after.lost).toBe(unreadable);
+  });
+
+  it("counts rows a rollback wrapped (v1 of a v2 value) and leaves them as they are", async () => {
     await db.user.deleteMany();
     const env = { GITHUB_PAT_ENCRYPTION_KEY: WRAPPED_KEY };
-    await db.user.create({ data: { id: WRAPPED_ROW, email: "own@example.com", githubPat: WRAPPED_V2 } });
-    await db.user.create({ data: { id: "user-b", email: "other@example.com", githubPat: WRAPPED_V2 } });
-    await db.user.create({ data: { id: "foreign", email: "foreign@example.com", githubPat: WRAPPED_FOREIGN_INNER } });
-    await db.user.create({ data: { id: "garbage", email: "garbage@example.com", githubPat: WRAPPED_GARBAGE } });
+    const rows: Record<string, string> = {
+      [WRAPPED_ROW]: WRAPPED_V2,
+      "user-b": WRAPPED_V2,
+      foreign: WRAPPED_FOREIGN_INNER,
+      garbage: WRAPPED_GARBAGE,
+    };
+    for (const [id, value] of Object.entries(rows)) {
+      await db.user.create({ data: { id, email: `${id}@example.com`, githubPat: value } });
+    }
 
-    expect(await sweepLegacyGithubPats(db, env, 2)).toEqual({ skipped: false, rewritten: 1, failed: 0 });
+    expect(await sweepLegacyGithubPats(db, env, 2)).toEqual({ skipped: false, rewritten: 0, failed: 0, retiredV1: 4 });
 
-    const after = await pats();
-    expect(after[WRAPPED_ROW]).toMatch(/^v2:/);
-    expect(decryptGithubPat(after[WRAPPED_ROW], WRAPPED_ROW, env)).toBe(WRAPPED_TOKEN);
-    expect(after["user-b"]).toBe(WRAPPED_V2);
-    expect(after.foreign).toBe(WRAPPED_FOREIGN_INNER);
-    expect(after.garbage).toBe(WRAPPED_GARBAGE);
+    expect(await pats()).toEqual(rows);
   });
 
-  it("leaves a v1 row it cannot read and a v2 value copied from another row as they are", async () => {
+  it("leaves a v2 value copied from another row as it is and does not count it", async () => {
     await db.user.deleteMany();
-    const unreadable = encryptGithubPatV1("gho_otherKey", { NEXTAUTH_SECRET: "another-secret" });
-    await db.user.create({ data: { id: "v1-lost", email: "lost@example.com", githubPat: unreadable } });
     const copied = encryptGithubPat("gho_ownerToken", "owner", ENV);
     await db.user.create({ data: { id: "copy", email: "copy@example.com", githubPat: copied } });
-    await db.user.create({ data: { id: "v1-ok", email: "ok@example.com", githubPat: encryptGithubPatV1("gho_ok", ENV) } });
 
-    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 1, failed: 0 });
-
-    const after = await pats();
-    expect(after["v1-lost"]).toBe(unreadable);
-    expect(after.copy).toBe(copied);
-    expect(decryptGithubPat(after["v1-ok"], "v1-ok", ENV)).toBe("gho_ok");
+    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 0, failed: 0, retiredV1: 0 });
+    expect((await pats()).copy).toBe(copied);
   });
 
   it("encrypts every legacy row across several batches and leaves encrypted and null rows as they are", async () => {
     const result = await sweepLegacyGithubPats(db, ENV, 2);
 
-    expect(result).toEqual({ skipped: false, rewritten: LEGACY.length, failed: 0 });
+    expect(result).toEqual({ skipped: false, rewritten: LEGACY.length, failed: 0, retiredV1: 0 });
     const after = await pats();
     expectAllLegacyEncrypted(after);
     expect(after.encrypted).toBe(encryptedValue);
@@ -146,7 +156,7 @@ describe("sweepLegacyGithubPats", () => {
     await sweepLegacyGithubPats(db, ENV, 2);
     const first = await pats();
 
-    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 0, failed: 0 });
+    expect(await sweepLegacyGithubPats(db, ENV, 2)).toEqual({ skipped: false, rewritten: 0, failed: 0, retiredV1: 0 });
     expect(await pats()).toEqual(first);
   });
 
@@ -198,6 +208,7 @@ describe("sweepLegacyGithubPats", () => {
       skipped: true,
       rewritten: 0,
       failed: 0,
+      retiredV1: 0,
     });
     expect(await pats()).toEqual(before);
   });
@@ -232,6 +243,7 @@ describe("sweepLegacyGithubPats: cursor and failures", () => {
       skipped: false,
       rewritten: 1,
       failed: 0,
+      retiredV1: 0,
     });
     const after = await pats();
     expect(after.a).toBe("");
@@ -242,7 +254,7 @@ describe("sweepLegacyGithubPats: cursor and failures", () => {
   it("counts a row whose rewrite fails, leaves it as it is and encrypts the later rows", async () => {
     const result = await sweepLegacyGithubPats(boundedClient(new Set(["legacy-1"])) as never, ENV, 2);
 
-    expect(result).toEqual({ skipped: false, rewritten: LEGACY.length - 1, failed: 1 });
+    expect(result).toEqual({ skipped: false, rewritten: LEGACY.length - 1, failed: 1, retiredV1: 0 });
     const after = await pats();
     expect(after["legacy-1"]).toBe(LEGACY[1]);
     for (const [i, token] of LEGACY.entries()) {
@@ -254,7 +266,7 @@ describe("sweepLegacyGithubPats: cursor and failures", () => {
   it("ends when failing rows fill a whole batch, and still encrypts the rows after it", async () => {
     const result = await sweepLegacyGithubPats(boundedClient(new Set(["legacy-0", "legacy-1"])) as never, ENV, 2);
 
-    expect(result).toEqual({ skipped: false, rewritten: LEGACY.length - 2, failed: 2 });
+    expect(result).toEqual({ skipped: false, rewritten: LEGACY.length - 2, failed: 2, retiredV1: 0 });
     const after = await pats();
     expect(after["legacy-0"]).toBe(LEGACY[0]);
     expect(after["legacy-1"]).toBe(LEGACY[1]);
@@ -286,6 +298,69 @@ describe("startLegacyGithubPatSweep", () => {
       const line = String(info.mock.calls[0][0]);
       expect(line).toContain(`${LEGACY.length} legacy token(s) encrypted, 0 failed`);
       for (const token of LEGACY) expect(line).not.toContain(token);
+    } finally {
+      info.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("names the retired v1 rows by count only, and no logged line holds a token or ciphertext", async () => {
+    vi.stubEnv("NEXTAUTH_SECRET", SECRET);
+    await db.user.deleteMany();
+    const v1 = encryptGithubPatV1("gho_v1SecretToken", ENV);
+    await db.user.create({ data: { id: "v1-log-a", email: "a@example.com", githubPat: v1 } });
+    await db.user.create({ data: { id: "v1-log-b", email: "b@example.com", githubPat: v1 } });
+    await db.user.create({ data: { id: "plain-log", email: "p@example.com", githubPat: "ghp_plainLogToken" } });
+    const spies = (["info", "warn", "error", "log", "debug"] as const).map((m) =>
+      vi.spyOn(console, m).mockImplementation(() => {})
+    );
+    try {
+      startLegacyGithubPatSweep(db as never);
+      await vi.waitFor(() => expect(spies[0]).toHaveBeenCalled());
+      expect(spies[0]).toHaveBeenCalledTimes(1);
+      expect(String(spies[0].mock.calls[0][0])).toBe(
+        "GitHub token sweep: 1 legacy token(s) encrypted, 0 failed, 2 token(s) in the retired v1 form not read; those users connect GitHub again"
+      );
+      const logged = JSON.stringify(spies.flatMap((spy) => spy.mock.calls));
+      for (const secret of ["gho_v1SecretToken", "ghp_plainLogToken", v1, v1.slice(3), "v1-log-a", "v1-log-b", "plain-log"]) {
+        expect(logged).not.toContain(secret);
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("logs the count line when only v1 rows are left, and nothing when there is nothing to report", async () => {
+    vi.stubEnv("NEXTAUTH_SECRET", SECRET);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      await db.user.deleteMany();
+      // The sweep has finished once its one (empty) query has returned and the
+      // promise chain behind it has run; no wall-clock wait.
+      let queried!: () => void;
+      const queryDone = new Promise<void>((resolve) => (queried = resolve));
+      const watched = {
+        user: {
+          findMany: (async (args) => {
+            const rows = await db.user.findMany(args as never);
+            queried();
+            return rows;
+          }) as typeof db.user.findMany,
+          updateMany: db.user.updateMany.bind(db.user),
+        },
+      };
+      startLegacyGithubPatSweep(watched as never);
+      await queryDone;
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(info).not.toHaveBeenCalled();
+
+      await db.user.create({ data: { id: "v1-only", email: "o@example.com", githubPat: encryptGithubPatV1("gho_o", ENV) } });
+      startLegacyGithubPatSweep(db as never);
+      await vi.waitFor(() => expect(info).toHaveBeenCalledTimes(1));
+      expect(String(info.mock.calls[0][0])).toBe(
+        "GitHub token sweep: 0 legacy token(s) encrypted, 0 failed, 1 token(s) in the retired v1 form not read; those users connect GitHub again"
+      );
     } finally {
       info.mockRestore();
       vi.unstubAllEnvs();
