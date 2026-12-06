@@ -8,7 +8,9 @@
 // (lib/github-pat.ts). It is not awaited, so the server serves while it runs,
 // and a server that refuses to serve never reaches it. Not during `next build`,
 // under the test runner (NODE_ENV=test), or on a dev server whose
-// NEXTAUTH_SECRET or GITHUB_PAT_ENCRYPTION_KEY is missing or a placeholder.
+// key material is not real: NEXTAUTH_SECRET missing, a placeholder or shorter
+// than 32 characters, or GITHUB_PAT_ENCRYPTION_KEY set to a placeholder or
+// shorter than 32 characters (unset, it falls back to NEXTAUTH_SECRET).
 //
 // Everything sits inside the literal NEXT_RUNTIME === "nodejs" test so the
 // edge bundle drops the imports (lib/github-pat.ts needs node:crypto and
@@ -19,8 +21,9 @@ export async function register() {
     if (process.env.NODE_ENV === "production") {
       assertStartupConfig(process.env);
     }
-    // The dev server is not refused, but it must not encrypt with a missing or
-    // placeholder secret: the sweep waits until the key material is real.
+    // The dev server is not refused, but it must not encrypt with a secret that
+    // is missing, a placeholder or shorter than 32 characters: the sweep waits
+    // until the key material is real.
     if (
       (process.env.NODE_ENV === "production" || process.env.NODE_ENV === "development") &&
       findKeyMaterialProblems(process.env).length === 0

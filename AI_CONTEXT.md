@@ -100,7 +100,7 @@ project-forge/
 │   ├── github-pat.ts             # AES-256-GCM encryption at rest of User.githubPat (legacy plaintext re-encrypted on use)
 │   ├── scrub-secrets.ts          # Mask GitHub credentials in free text before logging or returning it
 │   ├── server-error.ts           # UserFacingError + scrubbed 500 logging with a reference id
-│   └── startup-checks.ts         # Production start-up guard for placeholder NEXTAUTH_SECRET/NEXTAUTH_URL/GITHUB_PAT_ENCRYPTION_KEY
+│   └── startup-checks.ts         # Production start-up guard: NEXTAUTH_SECRET missing, a placeholder or shorter than 32 characters; GITHUB_PAT_ENCRYPTION_KEY, when set, a placeholder or shorter than 32 characters; NEXTAUTH_URL missing, unparseable or the example host
 │
 ├── types/next-auth.d.ts          # NextAuth type extensions
 ├── tests/                        # Integration (tests/integration/) & unit (tests/unit/) tests

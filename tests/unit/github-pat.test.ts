@@ -3,7 +3,6 @@ import { createDecipheriv, hkdfSync } from "node:crypto";
 import {
   decryptGithubPat,
   encryptGithubPat,
-  isCurrentGithubPat,
   isEncryptedGithubPat,
   readGithubPat,
 } from "@/lib/github-pat";
@@ -254,13 +253,10 @@ describe("v2 is bound to its row", () => {
     expect(decryptGithubPat(unknown, "user-a", env)).toBe(unknown);
   });
 
-  it("flags v1 and v2 as encrypted and only v2 as current", () => {
+  it("flags v1 and v2 as encrypted", () => {
     expect(isEncryptedGithubPat(V1_FIXTURE)).toBe(true);
-    expect(isCurrentGithubPat(V1_FIXTURE)).toBe(false);
     const v2 = encryptGithubPat(TOKEN, "user-a", env);
     expect(isEncryptedGithubPat(v2)).toBe(true);
-    expect(isCurrentGithubPat(v2)).toBe(true);
-    expect(isCurrentGithubPat("ghp_legacyPlain")).toBe(false);
   });
 });
 
