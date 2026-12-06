@@ -8,8 +8,9 @@
 // (lib/github-pat.ts). It is not awaited, so the server serves while it runs,
 // and a server that refuses to serve never reaches it. Not during `next build`,
 // under the test runner (NODE_ENV=test), or on a dev server whose
-// NEXTAUTH_SECRET or GITHUB_PAT_ENCRYPTION_KEY is not real key material:
-// missing, a placeholder or shorter than 32 characters.
+// key material is not real: NEXTAUTH_SECRET missing, a placeholder or shorter
+// than 32 characters, or GITHUB_PAT_ENCRYPTION_KEY set to a placeholder or
+// shorter than 32 characters (unset, it falls back to NEXTAUTH_SECRET).
 //
 // Everything sits inside the literal NEXT_RUNTIME === "nodejs" test so the
 // edge bundle drops the imports (lib/github-pat.ts needs node:crypto and

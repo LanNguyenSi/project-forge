@@ -78,10 +78,11 @@ jobs:
         # `next start`), with the production hardening flags of
         # docker-compose.yml. The values are dummies generated here, none is a
         # real secret; they satisfy the production start-up checks of
-        # lib/startup-checks.ts (NEXTAUTH_URL not the example host, NEXTAUTH_SECRET not
-        # missing, a placeholder or shorter than 32 characters). /api/health answers 500 when that check fails,
-        # and the container exits when start.sh refuses to start, so both fail
-        # this step.
+        # lib/startup-checks.ts (NEXTAUTH_URL not the example host,
+        # NEXTAUTH_SECRET not missing, a placeholder or shorter than 32
+        # characters). /api/health answers 500 when that check fails, and the
+        # container exits when start.sh refuses to start, so both fail this
+        # step.
         run: |
           set -eu
           cid=""
