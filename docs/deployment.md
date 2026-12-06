@@ -287,6 +287,25 @@ Both services use the `json-file` log driver with `max-size: 10m` and
 Both services need `PLANFORGE_SERVICE_TOKEN` in `.env`. Compose propagates
 it; mismatched values cause `app` to get 401s from `planforge`.
 
+### Resource limits
+
+Both services set `mem_limit`, `cpus` and `pids_limit` (Compose v2 service
+keys, enforced by `docker compose` on a non-swarm deploy): `app` gets `1g`,
+`2` and `512`, `planforge` gets `512m`, `1` and `512`. The memory limits are
+about 2x the production memory peaks measured with `docker stats` (app
+177 MiB, planforge 60 MiB), with a 1 GiB floor for the app; Node reads the
+cgroup memory limit for its default heap, so no `NODE_OPTIONS` change is
+needed. Read current usage with `docker stats --no-stream` (the `MEM USAGE /
+MEM LIMIT` column pair). At the memory limit the kernel OOM-kills the
+container and `restart: unless-stopped` starts it again: a generate or
+publish in flight is lost and the next one works; hitting `pids_limit` shows
+up as failed process creation in the service logs. To raise a limit, set
+that key again for the service in `docker-compose.override.yml` (Compose
+merges service keys); deploys through deploy-panel and agent-relay skip the
+override (see [Docker Compose](#docker-compose)), so raise them in
+`docker-compose.yml` for those deploys. The limits take effect when the
+containers are next recreated, that is with the next deploy.
+
 ### Deploys and running requests
 
 A deploy recreates the `app` container: `make deploy`, `make pull`, a relay

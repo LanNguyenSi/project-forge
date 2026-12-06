@@ -500,3 +500,72 @@ describe("docker-build image check: the config load script", () => {
     expect(spawnSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, timeout: 20_000 }).status).not.toBe(0);
   });
 });
+
+// Compose memory scalars (`1g`, `512m`) are compared in bytes, never as text,
+// so a reformat of the same limit keeps the test passing. A value the
+// composer would refuse or read differently yields NaN and fails the compare.
+function memBytes(value: unknown): number {
+  const units: Record<string, number> = { b: 1, k: 1024, m: 1024 ** 2, g: 1024 ** 3 };
+  const m = /^(\d+)([bkmg])?$/i.exec(String(value ?? "").trim());
+  return m ? Number(m[1]) * (m[2] ? units[m[2].toLowerCase()] : 1) : Number.NaN;
+}
+
+describe("docker-compose.yml resource limits", () => {
+  const compose = loadCompose(composeFile);
+  const app = service(compose, "app");
+  const planforge = service(compose, "planforge");
+
+  // The decided limits, pinned so a silent change shows as a diff here:
+  // app 1 GiB / 2 CPUs / 512 processes, planforge 512 MiB / 1 CPU / 512.
+  const APP_MEM_LIMIT_BYTES = 1024 ** 3;
+  const APP_CPUS = 2;
+  const APP_PIDS_LIMIT = 512;
+  const PLANFORGE_MEM_LIMIT_BYTES = 512 * 1024 ** 2;
+  const PLANFORGE_CPUS = 1;
+  const PLANFORGE_PIDS_LIMIT = 512;
+
+  // Memory peaks measured in production with `docker stats --no-stream`
+  // (peak of the memory counter per container): app 177 MiB, planforge
+  // 60 MiB. The deployed limits are about 2x these peaks (1 GiB floor for
+  // the app); this floor keeps normal work (a publish batch, a large
+  // scaffold) clear of an OOM kill even if a limit is retuned downward.
+  const APP_PEAK_BYTES = 177 * 1024 ** 2;
+  const PLANFORGE_PEAK_BYTES = 60 * 1024 ** 2;
+  const MIN_HEADROOM = 1.5;
+
+  it("caps the app memory at the decided limit (bytes, not string match)", () => {
+    expect(memBytes(app.mem_limit)).toBe(APP_MEM_LIMIT_BYTES);
+  });
+
+  it("caps the app CPU share at the decided limit", () => {
+    expect(Number(app.cpus)).toBe(APP_CPUS);
+  });
+
+  it("caps the app process count at a positive integer pids_limit", () => {
+    expect(app.pids_limit).toBe(APP_PIDS_LIMIT);
+    expect(Number.isInteger(app.pids_limit)).toBe(true);
+    expect(Number(app.pids_limit)).toBeGreaterThan(0);
+  });
+
+  it("caps the planforge memory at the decided limit (bytes, not string match)", () => {
+    expect(memBytes(planforge.mem_limit)).toBe(PLANFORGE_MEM_LIMIT_BYTES);
+  });
+
+  it("caps the planforge CPU share at the decided limit", () => {
+    expect(Number(planforge.cpus)).toBe(PLANFORGE_CPUS);
+  });
+
+  it("caps the planforge process count at a positive integer pids_limit", () => {
+    expect(planforge.pids_limit).toBe(PLANFORGE_PIDS_LIMIT);
+    expect(Number.isInteger(planforge.pids_limit)).toBe(true);
+    expect(Number(planforge.pids_limit)).toBeGreaterThan(0);
+  });
+
+  it("keeps the app memory limit at least 1.5x its measured production peak", () => {
+    expect(memBytes(app.mem_limit)).toBeGreaterThanOrEqual(APP_PEAK_BYTES * MIN_HEADROOM);
+  });
+
+  it("keeps the planforge memory limit at least 1.5x its measured production peak", () => {
+    expect(memBytes(planforge.mem_limit)).toBeGreaterThanOrEqual(PLANFORGE_PEAK_BYTES * MIN_HEADROOM);
+  });
+});
