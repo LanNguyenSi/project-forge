@@ -46,6 +46,7 @@ import { getServerSession } from "next-auth";
 import { POST as legacyPublish } from "@/app/api/publish/route";
 import { POST as v1Publish } from "@/app/api/v1/publish/route";
 import { encryptGithubPat } from "@/lib/github-pat";
+import { encryptGithubPatV1 } from "../helpers/github-pat-v1";
 import { runCommand } from "@/lib/subprocess";
 
 const mSession = vi.mocked(getServerSession);
@@ -464,5 +465,50 @@ describe("POST /api/publish (legacy): repo-create call is bounded", () => {
     expect(body.details).toBe(TIMEOUT_SENTENCE);
     expect(body.details).not.toMatch(GENERIC);
     await expect(fs.stat(dir)).rejects.toThrow();
+  });
+});
+
+describe("publish with a GitHub token in the retired v1 form", () => {
+  const SECRET = "retired-v1-publish-test-secret";
+
+  it("POST /api/publish answers 400 not connected and makes no request to GitHub", async () => {
+    vi.stubEnv("NEXTAUTH_SECRET", SECRET);
+    const sessionId = "a1111111-0000-4000-8000-000000000020";
+    await setupSession(sessionId);
+    mFindUnique.mockResolvedValue({
+      id: "user-1",
+      githubPat: encryptGithubPatV1("ghp_retiredV1Token", { NEXTAUTH_SECRET: SECRET }),
+    } as never);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const res = await legacyPublish(legacyReq({ sessionId, projectName: "demo" }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/GitHub not connected/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(vi.mocked(runCommand)).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("POST /api/v1/publish answers 400 PAT not configured and makes no request to GitHub", async () => {
+    vi.stubEnv("NEXTAUTH_SECRET", SECRET);
+    const sessionId = "b2222222-0000-4000-8000-000000000020";
+    await setupSession(sessionId);
+    mValidateToken.mockResolvedValue(
+      tokenRecord(encryptGithubPatV1("ghp_retiredV1Token", { NEXTAUTH_SECRET: SECRET })) as never,
+    );
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    try {
+      const res = await v1Publish(v1Req({ sessionId }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/GitHub PAT not configured/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(vi.mocked(runCommand)).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
   });
 });

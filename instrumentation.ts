@@ -3,7 +3,8 @@
 // alone so local development and CI do not need a real secret.
 //
 // After the checks pass, the production and the dev server start the one-off
-// sweep that encrypts GitHub tokens still stored as plaintext
+// sweep that encrypts GitHub tokens still stored as plaintext and counts those
+// in the retired v1 form, which it does not read or rewrite
 // (lib/github-pat.ts). It is not awaited, so the server serves while it runs,
 // and a server that refuses to serve never reaches it. Not during `next build`,
 // under the test runner (NODE_ENV=test), or on a dev server whose

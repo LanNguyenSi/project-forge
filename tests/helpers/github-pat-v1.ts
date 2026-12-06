@@ -3,8 +3,8 @@ import { createCipheriv, hkdfSync, randomBytes } from "node:crypto";
 /**
  * Writes a GitHub token in the v1 form, the way the implementation before the
  * row binding did: AES-256-GCM, no associated data, HKDF info "... v1". The
- * application no longer writes it; tests use it to stand for a row that
- * predates v2.
+ * application neither writes nor reads it any more; tests use it to stand for
+ * a row in the retired form and pin that such a value reads as not connected.
  */
 export function encryptGithubPatV1(plain: string, env: Record<string, string | undefined>): string {
   const material = env.GITHUB_PAT_ENCRYPTION_KEY || env.NEXTAUTH_SECRET;
@@ -21,6 +21,8 @@ export function encryptGithubPatV1(plain: string, env: Record<string, string | u
  * Values as they exist after a rollback to a release that does not know v2:
  * that release's first use and its sweep encrypt each v2 value once more as if
  * it were a plaintext token, as a v1 value whose plaintext is the v2 string.
+ * A newer release no longer reads them; tests pin that they read as not
+ * connected.
  * The v1 layer is made by the earlier implementation's algorithm, the inner v2
  * value by the current one, for the row "user-a". Key: GITHUB_PAT_ENCRYPTION_KEY
  * set to WRAPPED_KEY.

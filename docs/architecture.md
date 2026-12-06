@@ -295,13 +295,15 @@ is `GITHUB_PAT_ENCRYPTION_KEY`, or `NEXTAUTH_SECRET` when that is unset, fed
 through HKDF-SHA256 with a purpose-specific label that names the version. Every
 write goes through `encryptGithubPat`, which needs the row id and only writes
 `v2:`; reads go through `readGithubPat`, which returns null (not connected) for
-a value that does not decrypt (wrong key, tampered, another row's). The earlier
-`v1:` form (no associated data) and legacy plaintext are still read, and are
-rewritten as `v2:` on first use with a compare-and-swap on the value read; the
-same rewrite runs for every remaining row in a one-off batched sweep that
-`instrumentation.ts` starts after the start-up check, without waiting for it.
-What the binding does and does not cover while `v1:` is still read is in
-[deployment.md](deployment.md#required-secrets) under "What the binding covers".
+a value that does not decrypt (wrong key, tampered, another row's). Legacy
+plaintext is still read, and is rewritten as `v2:` on first use with a
+compare-and-swap on the value read; the same rewrite runs for every remaining
+row in a one-off batched sweep that `instrumentation.ts` starts after the
+start-up check, without waiting for it. The earlier `v1:` form (no associated
+data) is not read: such a value reads as not connected, the row is left as it
+is, and the sweep only counts it in its log line. What the binding does and does
+not cover is in [deployment.md](deployment.md#required-secrets) under "What the
+binding covers".
 The
 token is decrypted in memory by the routes that use or check it (publish,
 connected status, the broker's refresh decision) and returned to

@@ -8,11 +8,12 @@ import { decryptGithubPat, encryptGithubPat, readGithubPat } from "@/lib/github-
 import { encryptGithubPatV1 } from "../helpers/github-pat-v1";
 
 /**
- * A token stored before encryption existed (plaintext) or in the v1 form (not
- * bound to a row) is rewritten as v2, bound to its row, on its first use,
- * against a real SQLite file built from the committed migrations. The rewrite
- * is a compare-and-swap on the value the caller read, so it is idempotent and
- * never overwrites a token written in between.
+ * A token stored before encryption existed (plaintext) is rewritten as v2,
+ * bound to its row, on its first use, against a real SQLite file built from
+ * the committed migrations. The rewrite is a compare-and-swap on the value the
+ * caller read, so it is idempotent and never overwrites a token written in
+ * between. A value in the retired v1 form is not read and the row is not
+ * written.
  */
 
 const ROOT = path.join(__dirname, "..", "..");
@@ -94,37 +95,29 @@ describe("legacy plaintext githubPat", () => {
   });
 });
 
-describe("v1 githubPat", () => {
+describe("v1 githubPat (retired form)", () => {
   const v1 = () => encryptGithubPatV1("gho_v1Token", { NEXTAUTH_SECRET: "legacy-rewrite-test-secret" });
 
-  it("is rewritten as v2 on first use, bound to its row", async () => {
-    const user = await db.user.create({ data: { email: "v1@example.com", githubPat: v1() } });
+  it("reads as not connected under the key it was made with, and the row is left as it is", async () => {
+    const value = v1();
+    const user = await db.user.create({ data: { email: "v1@example.com", githubPat: value } });
 
-    expect(await readGithubPat(user, db)).toBe("gho_v1Token");
+    expect(await readGithubPat(user, db)).toBeNull();
 
-    const after = await stored(user.id);
-    expect(after).toMatch(/^v2:/);
-    expect(decryptGithubPat(after, user.id)).toBe("gho_v1Token");
-    expect(decryptGithubPat(after, "another-user")).toBeNull();
+    expect(await stored(user.id)).toBe(value);
   });
 
-  it("is idempotent: a second use leaves the v2 value as it is", async () => {
-    const user = await db.user.create({ data: { email: "v1twice@example.com", githubPat: v1() } });
-    await readGithubPat(user, db);
-    const first = await stored(user.id);
+  it("reads as not connected in any row, and no row is written", async () => {
+    const value = v1();
+    const a = await db.user.create({ data: { email: "v1a@example.com", githubPat: value } });
+    const b = await db.user.create({ data: { email: "v1b@example.com", githubPat: value } });
 
-    const reread = await db.user.findUniqueOrThrow({ where: { id: user.id } });
-    expect(await readGithubPat(reread, db)).toBe("gho_v1Token");
-    expect(await stored(user.id)).toBe(first);
-  });
+    expect(await readGithubPat(a, db)).toBeNull();
+    expect(await readGithubPat(b, db)).toBeNull();
+    expect(await readGithubPat(a, db)).toBeNull();
 
-  it("does not overwrite a token written after the v1 value was read", async () => {
-    const user = await db.user.create({ data: { email: "v1race@example.com", githubPat: v1() } });
-    const newer = encryptGithubPat("gho_newOwner", user.id);
-    await db.user.update({ where: { id: user.id }, data: { githubPat: newer } });
-
-    expect(await readGithubPat(user, db)).toBe("gho_v1Token");
-    expect(await stored(user.id)).toBe(newer);
+    expect(await stored(a.id)).toBe(value);
+    expect(await stored(b.id)).toBe(value);
   });
 
   it("a v2 value copied from another row reads as not connected and is not rewritten", async () => {

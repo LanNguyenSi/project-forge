@@ -233,11 +233,11 @@ re-cloning the checkout under another directory name had the same effect.
   nothing is logged: those users show as "not connected", publishing answers
   "GitHub not connected", and they connect GitHub again (GitHub sign-in or a
   PAT saved in Settings).
-  **Upgrade from plaintext or `v1:` tokens:** nothing to run. Every server start
+  **Upgrade from plaintext tokens:** nothing to run. Every server start
   (the production and the dev server, after the start-up check passed) runs a
-  sweep in the background that rewrites each token still stored as plaintext or
-  as `v1:` (the earlier form, which names no row) as `v2:`, 100 rows per query;
-  the server serves while it runs. It logs only counts
+  sweep in the background that rewrites each token still stored as plaintext
+  (the form before encryption, including release 0.10.0) as `v2:`, 100 rows per
+  query; the server serves while it runs. It logs only counts
   (`GitHub token sweep: N legacy token(s) encrypted, M failed`), or one fixed
   line when a query fails, never a token. A second start finds nothing left to
   do, and two instances starting at once cannot overwrite each other or a user
@@ -245,17 +245,25 @@ re-cloning the checkout under another directory name had the same effect.
   value that was read). Without any key material (neither variable set,
   development only) the sweep is skipped. A token used before the sweep
   reaches it is rewritten on that use.
+  **Tokens in the retired `v1:` form are not read.** `v1:` was an earlier
+  encrypted form that names no row. Any value that starts with `v1:` reads as
+  "GitHub not connected" in every row, whatever key is set; it is never
+  returned as a token and never treated as plaintext. Such rows are left as
+  they are (nothing is deleted or rewritten). The sweep only counts them and
+  adds the count to its log line
+  (`GitHub token sweep: N legacy token(s) encrypted, M failed, K token(s) in the
+  retired v1 form not read; those users connect GitHub again`, counts only).
+  Those users connect GitHub again (GitHub sign-in or a PAT saved in Settings),
+  which writes a `v2:` value over the row. The line appears on every start while
+  such rows remain.
   **What the binding covers:** a `v2:` value only reads in the row it was
-  written for, and that is the only form the binding against copies is
-  complete for. The release still reads `v1:` (and plaintext), because rows
-  written before the upgrade hold it: a `v1:` value from any source, including
-  a backup or volume snapshot taken before the upgrade, still reads in any row
-  and the rewrite then binds it to that row. Such backups hold tokens that are
-  portable between rows, and running the sweep does not change that, because
-  the copy does not have to be in the live database. A later release that no
-  longer reads `v1:` closes this once every installation has swept. The binding
-  does not defend against someone who holds the key and can write the database
-  file either: they can encrypt a value for any row.
+  written for, so a `v2:` value copied into another user's row, or restored
+  from a backup into another row, reads as not connected there. Plaintext is
+  still read (and rewritten as `v2:`), so a backup that holds plaintext tokens
+  holds tokens that are portable between rows; running the sweep does not
+  change that for a copy outside the live database. The binding does not
+  defend against someone who holds the key and can write the database file
+  either: they can encrypt a value for any row.
 
 ### Health check and logs
 
@@ -755,25 +763,21 @@ keeps the schema the newer release gave it.
   `db push` leaves it alone.
 
 - **A release before the GitHub token row binding (`v2:` values)** cannot read
-  `v2:` values. The first start of the newer release rewrites every `v1:` and
-  plaintext token as `v2:`, so after a rollback to such a release every user's
-  GitHub is disconnected: the old code does not recognise `v2:` as encrypted,
-  sends the value to GitHub as if it were the token, and publishing fails with
-  an invalid-token error. Its first use and its start-up sweep also encrypt
-  each `v2:` value once more as if it were a plaintext token (a `v1:` value
-  whose plaintext is the `v2:` string). Running the newer release again heals
-  those values: it opens the `v1:` layer, opens the `v2:` value inside once with
-  the same row's id, and rewrites the row as plain `v2:` on first use or in the
-  sweep. The limits: the key in effect must be the one the values were written
-  with; a wrapped value copied into another row reads as not connected there,
-  like any `v2:` value; only one level is opened, so a value that holds a
-  `v2:` string inside the `v2:` value does not read; a user who reconnected
-  GitHub during the rollback holds a token the old release wrote in its own
-  form, which the newer release reads as before. Users whose value does not
-  read connect GitHub again (GitHub sign-in or a PAT saved in Settings). If a
-  rollback must stay possible, take a backup with `scripts/backup.sh` before
-  the first start of the newer release; restoring it also drops everything
-  written since.
+  `v2:` values. The first start of the newer release rewrites every plaintext
+  token as `v2:`, so after a rollback to such a release every user's GitHub is
+  disconnected: the old code does not recognise `v2:` as encrypted, sends the
+  value to GitHub as if it were the token, and publishing fails with an
+  invalid-token error. Its first use and its start-up sweep also encrypt each
+  `v2:` value once more as if it were a plaintext token (a `v1:` value whose
+  plaintext is the `v2:` string). Running the newer release again does not heal
+  those values: it no longer reads `v1:`, so a wrapped value reads as not
+  connected, in its own row as in any other, and is left as it is. Users whose
+  value does not read connect GitHub again (GitHub sign-in or a PAT saved in
+  Settings); a user who reconnected GitHub during the rollback holds a token the
+  old release wrote in its own form, which the newer release reads as before if
+  it is plaintext. If a rollback must stay possible, take a backup with
+  `scripts/backup.sh` before the first start of the newer release; restoring it
+  also drops everything written since.
 
 - **A release before GitHub tokens were encrypted at rest** cannot read the
   encrypted `githubPat` values the newer release wrote (the first start of the

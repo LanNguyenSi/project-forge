@@ -8,6 +8,7 @@ import {
   readGithubPat,
 } from "@/lib/github-pat";
 import {
+  encryptGithubPatV1,
   WRAPPED_FOREIGN_INNER,
   WRAPPED_GARBAGE,
   WRAPPED_INNER,
@@ -237,7 +238,7 @@ describe("v2 is bound to its row", () => {
     expect(() => encryptGithubPat(TOKEN, "", env)).toThrow(/user id/);
   });
 
-  it("does not decrypt once its prefix is rewritten to v1", () => {
+  it("does not decrypt once its prefix is rewritten to v1 (the retired form)", () => {
     const stored = encryptGithubPat(TOKEN, "user-a", env);
     const relabelled = `v1:${stored.slice("v2:".length)}`;
     expect(decryptGithubPat(relabelled, "user-a", env)).toBeNull();
@@ -263,106 +264,90 @@ describe("v2 is bound to its row", () => {
   });
 });
 
-describe("v1 values written by the earlier implementation", () => {
+describe("v1 values are not read", () => {
   const env = { GITHUB_PAT_ENCRYPTION_KEY: V1_KEY };
 
-  it("still decrypt, whatever the user id (a v1 value names no row)", () => {
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", env)).toBe(V1_TOKEN);
-    expect(decryptGithubPat(V1_FIXTURE, "user-b", env)).toBe(V1_TOKEN);
-    expect(decryptGithubPat(V1_FIXTURE, "", env)).toBe(V1_TOKEN);
+  it("read as null under the right key, for any user id, and the value is never returned", () => {
+    for (const userId of ["user-a", "user-b", ""]) {
+      expect(decryptGithubPat(V1_FIXTURE, userId, env)).toBeNull();
+    }
+    // A value made by the v1 writer helper, under the key it was made with.
+    const made = encryptGithubPatV1(V1_TOKEN, env);
+    expect(decryptGithubPat(made, "user-a", env)).toBeNull();
+    expect(decryptGithubPat(made, "user-b", env)).toBeNull();
   });
 
-  it("fail closed on a tampered iv, tag or ciphertext", () => {
+  it("is not treated as legacy plaintext: nothing that starts with v1: is returned as a token", () => {
+    const values = [V1_FIXTURE, encryptGithubPatV1(V1_TOKEN, env), "v1:", "v1:x", "v1:a:b:c", `${V1_FIXTURE}:extra`];
+    for (const value of values) {
+      for (const e of [env, {}, { NEXTAUTH_SECRET: SECRET }]) {
+        expect(decryptGithubPat(value, "user-a", e)).toBeNull();
+      }
+    }
+  });
+
+  it("read as null on a tampered, truncated or malformed value as well", () => {
+    const p = parts(V1_FIXTURE);
     for (const index of [1, 2, 3] as const) {
       expect(decryptGithubPat(tamper(V1_FIXTURE, index), "user-a", env)).toBeNull();
     }
-  });
-
-  it("fail closed on a truncated tag and on an iv that is not 12 bytes", () => {
-    const p = parts(V1_FIXTURE);
-    const tag = Buffer.from(p.tag, "base64url");
-    for (const length of [4, 8, 12]) {
-      const short = tag.subarray(0, length).toString("base64url");
-      expect(decryptGithubPat(`v1:${p.iv}:${short}:${p.ciphertext}`, "user-a", env)).toBeNull();
-    }
-    const iv = Buffer.from(p.iv, "base64url");
-    for (const bad of [iv.subarray(0, 8), Buffer.concat([iv, Buffer.alloc(4)])]) {
-      expect(decryptGithubPat(`v1:${bad.toString("base64url")}:${p.tag}:${p.ciphertext}`, "user-a", env)).toBeNull();
-    }
-  });
-
-  it("fail closed on malformed shapes", () => {
-    const p = parts(V1_FIXTURE);
-    expect(decryptGithubPat("v1:", "user-a", env)).toBeNull();
+    const short = Buffer.from(p.tag, "base64url").subarray(0, 8).toString("base64url");
+    expect(decryptGithubPat(`v1:${p.iv}:${short}:${p.ciphertext}`, "user-a", env)).toBeNull();
     expect(decryptGithubPat(`v1:${p.iv}:${p.tag}`, "user-a", env)).toBeNull();
-    expect(decryptGithubPat(`${V1_FIXTURE}:extra`, "user-a", env)).toBeNull();
   });
 
-  it("fail closed on a wrong key and on no key", () => {
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", { GITHUB_PAT_ENCRYPTION_KEY: KEY })).toBeNull();
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", { NEXTAUTH_SECRET: SECRET })).toBeNull();
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", {})).toBeNull();
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", { GITHUB_PAT_ENCRYPTION_KEY: "", NEXTAUTH_SECRET: "" })).toBeNull();
+  // The key-input table of the v2 tests, applied to a v1 value made under V1_KEY:
+  // every combination reads as null, so the key in effect no longer matters.
+  it("read as null under each key-input combination, the matching key included", () => {
+    const combos: Array<Record<string, string | undefined>> = [
+      { GITHUB_PAT_ENCRYPTION_KEY: V1_KEY },
+      { GITHUB_PAT_ENCRYPTION_KEY: V1_KEY, NEXTAUTH_SECRET: SECRET },
+      { NEXTAUTH_SECRET: V1_KEY },
+      { GITHUB_PAT_ENCRYPTION_KEY: "", NEXTAUTH_SECRET: V1_KEY },
+      { GITHUB_PAT_ENCRYPTION_KEY: KEY, NEXTAUTH_SECRET: V1_KEY },
+      { GITHUB_PAT_ENCRYPTION_KEY: KEY },
+      { NEXTAUTH_SECRET: SECRET },
+      { GITHUB_PAT_ENCRYPTION_KEY: "", NEXTAUTH_SECRET: "" },
+      {},
+    ];
+    for (const combo of combos) expect(decryptGithubPat(V1_FIXTURE, "user-a", combo)).toBeNull();
   });
 
-  // The same key-input table as for v2: GITHUB_PAT_ENCRYPTION_KEY wins whenever
-  // it is non-empty; an empty one falls back to NEXTAUTH_SECRET.
-  it("read with GITHUB_PAT_ENCRYPTION_KEY alone, and with it winning over a different NEXTAUTH_SECRET", () => {
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", { GITHUB_PAT_ENCRYPTION_KEY: V1_KEY })).toBe(V1_TOKEN);
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", { GITHUB_PAT_ENCRYPTION_KEY: V1_KEY, NEXTAUTH_SECRET: SECRET })).toBe(
-      V1_TOKEN
-    );
-  });
-
-  it("read through NEXTAUTH_SECRET only when it carries the same material and the key is empty or absent", () => {
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", { NEXTAUTH_SECRET: V1_KEY })).toBe(V1_TOKEN);
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", { GITHUB_PAT_ENCRYPTION_KEY: "", NEXTAUTH_SECRET: V1_KEY })).toBe(
-      V1_TOKEN
-    );
-    expect(decryptGithubPat(V1_FIXTURE, "user-a", { GITHUB_PAT_ENCRYPTION_KEY: KEY, NEXTAUTH_SECRET: V1_KEY })).toBeNull();
+  it("a v1 label put on a v2 value does not read, and the v2 value itself still does", () => {
+    const e = { NEXTAUTH_SECRET: SECRET };
+    const v2 = encryptGithubPat(TOKEN, "user-a", e);
+    expect(decryptGithubPat(`v1:${v2.slice("v2:".length)}`, "user-a", e)).toBeNull();
+    expect(decryptGithubPat(v2, "user-a", e)).toBe(TOKEN);
   });
 });
 
-describe("a v1 value that wraps a v2 value (left by a rollback)", () => {
+describe("a v1 value that wraps a v2 value (left by a rollback) is not read", () => {
   const env = { GITHUB_PAT_ENCRYPTION_KEY: WRAPPED_KEY };
 
-  it("reads as the token inside, for the row the inner value belongs to", () => {
-    expect(decryptGithubPat(WRAPPED_V2, WRAPPED_ROW, env)).toBe(WRAPPED_TOKEN);
+  it("is null for the row the inner value belongs to, under the key it was made with", () => {
+    expect(decryptGithubPat(WRAPPED_V2, WRAPPED_ROW, env)).toBeNull();
   });
 
-  it("is null in another row and never returns the v2 string", () => {
+  it("is null in every other row, with no key and under a wrong key", () => {
     for (const other of ["user-b", "", "USER-A", "user-a "]) {
-      const read = decryptGithubPat(WRAPPED_V2, other, env);
-      expect(read).toBeNull();
+      expect(decryptGithubPat(WRAPPED_V2, other, env)).toBeNull();
     }
-  });
-
-  it("is null for garbage inside and for an inner value made under another key", () => {
-    expect(decryptGithubPat(WRAPPED_GARBAGE, WRAPPED_ROW, env)).toBeNull();
-    expect(decryptGithubPat(WRAPPED_FOREIGN_INNER, WRAPPED_ROW, env)).toBeNull();
-  });
-
-  it("is null without a key and under a wrong key", () => {
     expect(decryptGithubPat(WRAPPED_V2, WRAPPED_ROW, {})).toBeNull();
     expect(decryptGithubPat(WRAPPED_V2, WRAPPED_ROW, { GITHUB_PAT_ENCRYPTION_KEY: KEY })).toBeNull();
   });
 
-  it("unwraps one level only", () => {
-    // An inner v2 value that again holds a v2 string is not opened a second time.
-    expect(decryptGithubPat(WRAPPED_V2_TWICE, WRAPPED_ROW, env)).toBeNull();
-    // A v1 inside a v1 is not unwrapped: the outer value opens to the inner v1 string.
-    const read = decryptGithubPat(WRAPPED_V1_TWICE, WRAPPED_ROW, env);
-    expect(read).not.toBe(WRAPPED_TOKEN);
-    expect(read).toMatch(/^v1:/);
+  it("is null for garbage inside, a foreign inner value and nested wraps", () => {
+    for (const value of [WRAPPED_GARBAGE, WRAPPED_FOREIGN_INNER, WRAPPED_V2_TWICE, WRAPPED_V1_TWICE]) {
+      expect(decryptGithubPat(value, WRAPPED_ROW, env)).toBeNull();
+    }
   });
 
-  it("is never applied to a v2 outer value", () => {
-    // A v2 value whose plaintext is a v2 or v1 string is returned as that string, not opened further.
+  it("is never applied to a v2 outer value: its plaintext is returned as it is, not opened further", () => {
     expect(decryptGithubPat(encryptGithubPat(WRAPPED_INNER, WRAPPED_ROW, env), WRAPPED_ROW, env)).toBe(WRAPPED_INNER);
     expect(decryptGithubPat(encryptGithubPat(WRAPPED_V2, WRAPPED_ROW, env), WRAPPED_ROW, env)).toBe(WRAPPED_V2);
   });
 
-  it("the inner value alone still reads for its own row only", () => {
+  it("the inner v2 value alone still reads for its own row only", () => {
     expect(decryptGithubPat(WRAPPED_INNER, WRAPPED_ROW, env)).toBe(WRAPPED_TOKEN);
     expect(decryptGithubPat(WRAPPED_INNER, "user-b", env)).toBeNull();
   });
@@ -388,17 +373,14 @@ describe("readGithubPat", () => {
     }
   });
 
-  it("rewrites a v1 value as v2, bound to the row, with a compare-and-swap on the value read", async () => {
+  it("returns null and does not write for a v1 value, under the key it was made with", async () => {
     vi.stubEnv("GITHUB_PAT_ENCRYPTION_KEY", V1_KEY);
     try {
       const c = client();
-      expect(await readGithubPat({ id: "u1", githubPat: V1_FIXTURE }, c)).toBe(V1_TOKEN);
-      expect(c.user.updateMany).toHaveBeenCalledTimes(1);
-      const args = c.user.updateMany.mock.calls[0][0];
-      expect(args.where).toEqual({ id: "u1", githubPat: V1_FIXTURE });
-      expect(args.data.githubPat).toMatch(/^v2:/);
-      expect(decryptGithubPat(args.data.githubPat, "u1")).toBe(V1_TOKEN);
-      expect(decryptGithubPat(args.data.githubPat, "u2")).toBeNull();
+      expect(await readGithubPat({ id: "u1", githubPat: V1_FIXTURE }, c)).toBeNull();
+      expect(await readGithubPat({ id: "u2", githubPat: V1_FIXTURE }, c)).toBeNull();
+      expect(await readGithubPat({ id: "u1", githubPat: encryptGithubPatV1(V1_TOKEN, { GITHUB_PAT_ENCRYPTION_KEY: V1_KEY }) }, c)).toBeNull();
+      expect(c.user.updateMany).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();
     }
@@ -440,26 +422,11 @@ describe("readGithubPat", () => {
     }
   });
 
-  it("heals a v1 value that wraps a v2 value: the token, one rewrite as v2 with a compare-and-swap on the outer value", async () => {
+  it("returns null and does not write for a wrapped v2 value, for its own row and for another", async () => {
     vi.stubEnv("GITHUB_PAT_ENCRYPTION_KEY", WRAPPED_KEY);
     try {
       const c = client();
-      expect(await readGithubPat({ id: WRAPPED_ROW, githubPat: WRAPPED_V2 }, c)).toBe(WRAPPED_TOKEN);
-      expect(c.user.updateMany).toHaveBeenCalledTimes(1);
-      const args = c.user.updateMany.mock.calls[0][0];
-      expect(args.where).toEqual({ id: WRAPPED_ROW, githubPat: WRAPPED_V2 });
-      expect(args.data.githubPat).toMatch(/^v2:/);
-      expect(decryptGithubPat(args.data.githubPat, WRAPPED_ROW)).toBe(WRAPPED_TOKEN);
-      expect(decryptGithubPat(args.data.githubPat, "user-b")).toBeNull();
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("reads a wrapped value of another row as not connected and writes nothing", async () => {
-    vi.stubEnv("GITHUB_PAT_ENCRYPTION_KEY", WRAPPED_KEY);
-    try {
-      const c = client();
+      expect(await readGithubPat({ id: WRAPPED_ROW, githubPat: WRAPPED_V2 }, c)).toBeNull();
       expect(await readGithubPat({ id: "user-b", githubPat: WRAPPED_V2 }, c)).toBeNull();
       expect(c.user.updateMany).not.toHaveBeenCalled();
     } finally {
@@ -473,17 +440,6 @@ describe("readGithubPat", () => {
       const c = client();
       const ofA = encryptGithubPat(TOKEN, "user-a");
       expect(await readGithubPat({ id: "user-b", githubPat: ofA }, c)).toBeNull();
-      expect(c.user.updateMany).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllEnvs();
-    }
-  });
-
-  it("returns null and does not write for a v1 value that does not decrypt", async () => {
-    vi.stubEnv("NEXTAUTH_SECRET", SECRET);
-    try {
-      const c = client();
-      expect(await readGithubPat({ id: "u1", githubPat: V1_FIXTURE }, c)).toBeNull();
       expect(c.user.updateMany).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllEnvs();

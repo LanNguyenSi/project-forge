@@ -45,7 +45,7 @@
  *                                  as a Bearer token and is never returned
  *   lib/github-pat.ts readGithubPat
  *                                  decrypts for the callers above; rewrites a
- *                                  legacy plaintext or v1 token as v2 only
+ *                                  legacy plaintext token as v2 only
  *                                  while the row still holds the value the
  *                                  caller read, so it never overwrites a claim
  *   app/api/dashboard/tokens/[id]  session; revokes the caller's own token
