@@ -458,6 +458,56 @@ describe("findDisallowedEntry: forge bookkeeping names", () => {
 
     expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ".forge-meta.json" });
   });
+
+  // Compatibility aliases of the two names: a normalization- or
+  // case-insensitive filesystem folds each of them onto the real name, so a
+  // name that only differs by a compatibility character is the same file.
+  // Built from escapes so this file stays ASCII.
+  const LONG_S = "\u017f";
+  const FULLWIDTH_J = "\uff4a";
+  const ALIAS_PUBLISHED = `.forge-publi${LONG_S}hed`;
+  const ALIAS_PUBLISHED_UPPER = `.FORGE-PUBLI${LONG_S}HED`;
+  const ALIAS_META = `.forge-meta.${FULLWIDTH_J}son`;
+
+  it("reports a root .forge-published spelled with U+017F long s", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ALIAS_PUBLISHED), "");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ALIAS_PUBLISHED });
+  });
+
+  it("reports a root .forge-meta.json spelled with a fullwidth j", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ALIAS_META), "{}");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ALIAS_META });
+  });
+
+  it("reports a root upper-case .FORGE-PUBLISHED spelled with U+017F", async () => {
+    const root = await makeDir("extract-forge-");
+    await fs.writeFile(join(root, ALIAS_PUBLISHED_UPPER), "");
+
+    expect(await findDisallowedEntry(root)).toEqual({ kind: FORGE_KIND, path: ALIAS_PUBLISHED_UPPER });
+  });
+
+  it("allows each compatibility alias one level below the root", async () => {
+    for (const name of [ALIAS_PUBLISHED, ALIAS_META, ALIAS_PUBLISHED_UPPER]) {
+      const root = await makeDir("extract-forge-");
+      await fs.mkdir(join(root, "sub"));
+      await fs.writeFile(join(root, "sub", name), "");
+
+      expect(await findDisallowedEntry(root)).toBeNull();
+    }
+  });
+
+  it("allows a root name that only resembles a bookkeeping name after the fold", async () => {
+    const root = await makeDir("extract-forge-");
+    for (const name of [".forge-published.bak", ".forge-publishe", `${ALIAS_PUBLISHED}.bak`]) {
+      await fs.writeFile(join(root, name), "");
+    }
+
+    expect(await findDisallowedEntry(root)).toBeNull();
+  });
 });
 
 describe("planforge archive with forge bookkeeping names", () => {
@@ -478,6 +528,15 @@ describe("planforge archive with forge bookkeeping names", () => {
     await fs.writeFile(join(src, "ok.txt"), "ok");
 
     await expectRefused(src, "forge bookkeeping entry", ".forge-published");
+  });
+
+  it("refuses an archive whose root entry is the U+017F alias of .forge-published", async () => {
+    const src = await makeDir("extract-forge-src-");
+    const alias = `.forge-publi${"\u017f"}hed`;
+    await fs.writeFile(join(src, alias), "");
+    await fs.writeFile(join(src, "ok.txt"), "ok");
+
+    await expectRefused(src, "forge bookkeeping entry", alias);
   });
 
   it("extracts an archive whose only bookkeeping-like names are nested", async () => {

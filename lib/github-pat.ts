@@ -65,11 +65,6 @@ export function isEncryptedGithubPat(stored: string): boolean {
   return stored.startsWith(PREFIX_V1) || stored.startsWith(PREFIX_V2);
 }
 
-/** True for the current form, the only one that is bound to a row. */
-export function isCurrentGithubPat(stored: string): boolean {
-  return stored.startsWith(PREFIX_V2);
-}
-
 /**
  * Encrypts a token for storage in the row of `userId`, as v2. Throws when no
  * key is configured or no row id is given (a value that names no row would be

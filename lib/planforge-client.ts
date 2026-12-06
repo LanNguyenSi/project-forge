@@ -370,15 +370,18 @@ const FORGE_BOOKKEEPING_KIND = "forge bookkeeping entry";
  * root of the session dir, and the v1 publish route takes its lock with
  * `.forge-published` there. Both are read back as trusted state (owner check,
  * TTL, repository name, 409 on publish), so an archive entry with either name
- * at the root would replace or pre-seed forge's own record. Matching ignores
- * ASCII letter case, like the `.git` rule, so a case-insensitive filesystem
- * cannot be used to collide with them either. Only the root is read: entries
- * with these names deeper in the tree are ordinary files, and names that
- * merely contain them (`.forge-meta.json.bak`) are different names.
+ * at the root would replace or pre-seed forge's own record. The name is
+ * compared after `normalize("NFKC")` and after ASCII case folding: a
+ * normalization- or case-insensitive filesystem folds a Unicode compatibility
+ * alias (U+017F long s for `s`, U+FF4A fullwidth `j` for `j`) onto the same
+ * file as the plain name, so such an alias is the same entry as the real name
+ * there and is refused too. Only the root is read: entries with these names
+ * deeper in the tree are ordinary files, and names that merely contain them
+ * (`.forge-meta.json.bak`) are different names.
  */
 function isForgeBookkeepingName(name: string): boolean {
-  const lower = name.toLowerCase();
-  return lower === ".forge-meta.json" || lower === ".forge-published";
+  const folded = name.normalize("NFKC").toLowerCase();
+  return folded === ".forge-meta.json" || folded === ".forge-published";
 }
 
 /**
