@@ -296,7 +296,7 @@ describe("startLegacyGithubPatSweep", () => {
       release();
       await vi.waitFor(() => expect(info).toHaveBeenCalled());
       const line = String(info.mock.calls[0][0]);
-      expect(line).toContain(`${LEGACY.length} legacy token(s) encrypted, 0 failed`);
+      expect(line).toBe(`GitHub token sweep: ${LEGACY.length} legacy token(s) encrypted, 0 failed`);
       for (const token of LEGACY) expect(line).not.toContain(token);
     } finally {
       info.mockRestore();
