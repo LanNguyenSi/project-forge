@@ -53,7 +53,12 @@ export const RESERVATION_TTL_MS = 15 * 60 * 1000;
 // lib/limits.ts and the Node server's request timeout rather than by a
 // project timer, and the Prisma and file system calls along the way. The AI
 // term is a bound per attempt up to response headers only, see
-// lib/ai-provider.ts.
+// lib/ai-provider.ts. The sum also leaves out runCommand's close grace: each
+// call waits up to closeGraceMs (default 2000, lib/subprocess.ts) for the
+// child's stdio streams to end after it exits, and no git call here sets it,
+// so the slowest route pays it once per git call, GIT_COMMANDS_AT_DEFAULT_TIMEOUT
+// plus the push = 8 calls, at most 8 * 2000 = 16000 ms more, which stays well
+// inside the 410000 ms margin above.
 
 // End-to-end cap for plan + scaffold + tar + SSE + untar + git push.
 // Server-side scaffoldkit timeout is 5 min; 3 min here leaves headroom.

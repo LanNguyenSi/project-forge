@@ -596,6 +596,17 @@ describe("dashboard ProjectsCard sync confirmation and apply", () => {
     expect(within(dialog).getByRole("button", { name: /^apply/i }).className).toContain("min-h-11");
   });
 
+  it("states the confirm rule once in the sync dialog when there is a not-found entry", async () => {
+    render(<ProjectsCard githubPatConnected={true} />);
+    await screen.findByRole("link", { name: "gone-one" });
+    const dialog = await openConfirmation();
+    // The not-found list still names the condition; the confirm rule lives only
+    // in the dialog intro, so a small screen does not repeat it.
+    expect(dialog.textContent).toMatch(/not found or not accessible with your GitHub token/);
+    const hits = dialog.textContent?.match(/checked on GitHub again/g) ?? [];
+    expect(hits).toHaveLength(1);
+  });
+
   describe("focus after the sync flow ends", () => {
     function expectSyncFocused() {
       const control = syncButton();

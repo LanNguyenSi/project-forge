@@ -373,3 +373,27 @@ describe("readPreviewData output validates against the spec's GenerationPreview 
     expect(validate(spec, { $ref: "#/components/schemas/GenerationPreview" }, wirePreview)).toEqual([]);
   });
 });
+
+describe("v1 payload-too-large responses are documented", () => {
+  // POST /api/v1/generate and POST /api/v1/projects both answer 413 when the
+  // request body or a text field is over its cap (lib/limits.ts, via
+  // readJsonBody's BodyTooLargeError and the per-field text checks). The spec
+  // must keep documenting that status with the ErrorResponse schema, so a 413
+  // cannot silently drop out of public/openapi.json.
+  const spec = loadSpec();
+  const paths = (spec.paths ?? {}) as Record<string, SpecNode>;
+
+  for (const urlPath of ["/api/v1/generate", "/api/v1/projects"]) {
+    it(`POST ${urlPath} documents a 413 with the ErrorResponse schema`, () => {
+      const post = paths[urlPath]?.post as SpecNode | undefined;
+      expect(post).toBeDefined();
+      const responses = (post?.responses ?? {}) as Record<string, SpecNode>;
+      const tooLarge = responses["413"];
+      expect(tooLarge).toBeDefined();
+      const content = tooLarge?.content as Record<string, SpecNode>;
+      expect(content["application/json"].schema).toEqual({
+        $ref: "#/components/schemas/ErrorResponse",
+      });
+    });
+  }
+});

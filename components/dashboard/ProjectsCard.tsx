@@ -104,9 +104,7 @@ function SyncCheckLists({
       {notFound.length > 0 && (
         <div className="mb-4">
           <p className="text-forge-ash mb-2">
-            These projects were not found or not accessible with your GitHub token. Nothing is
-            removed until you confirm, and each one is checked on GitHub again before anything
-            changes.
+            These projects were not found or not accessible with your GitHub token.
           </p>
           <ul className="list-disc pl-5 text-forge-mist space-y-1">
             {notFound.map((e) => (
