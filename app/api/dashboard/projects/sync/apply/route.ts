@@ -105,10 +105,20 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: { id: true, githubPat: true, sessionsValidAfter: true },
-  });
+  // A failed read answers 500 in exactly the shape the writes below use;
+  // nothing is started yet, so a failure here makes no GitHub call.
+  let user: { id: string; githubPat: string | null; sessionsValidAfter: Date | null } | null;
+  try {
+    user = await prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { id: true, githubPat: true, sessionsValidAfter: true },
+    });
+  } catch (error) {
+    return NextResponse.json(
+      { ok: false, error: "Failed to apply the sync", details: internalErrorDetails("Project sync apply failed", error) },
+      { status: 500 },
+    );
+  }
 
   // The cutoff comes from the same read as the token (see lib/session-cutoff.ts).
   if (!user || isStaleSession(session.authAt, user.sessionsValidAfter)) {
@@ -142,12 +152,22 @@ export async function POST(req: Request) {
     }
 
     // Only the caller's own live entries get a lookup or a write; any other id
-    // (unknown, foreign, already removed) has no row here and no result.
+    // (unknown, foreign, already removed) has no row here and no result. A
+    // failed read answers exactly as a failed write below does, and the finally
+    // ends the step.
     const named = [...body.remove, ...body.relink];
-    const live = await prisma.usageLog.findMany({
-      where: { userId: user.id, id: { in: named }, deletedAt: null },
-      select: { id: true, repoUrl: true },
-    });
+    let live: Array<{ id: string; repoUrl: string | null }>;
+    try {
+      live = await prisma.usageLog.findMany({
+        where: { userId: user.id, id: { in: named }, deletedAt: null },
+        select: { id: true, repoUrl: true },
+      });
+    } catch (error) {
+      return NextResponse.json(
+        { ok: false, error: "Failed to apply the sync", details: internalErrorDetails("Project sync apply failed", error) },
+        { status: 500 },
+      );
+    }
     const liveById = new Map(live.map((entry) => [entry.id, entry]));
 
     const items: Array<{ id: string; rule: Rule; repoUrl: string | null; ref: RepoRef | null }> = [];

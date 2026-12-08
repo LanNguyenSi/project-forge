@@ -683,3 +683,44 @@ describe("POST /api/dashboard/projects/sync: no timer is left behind", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+/** The generic sentence and reference id of `internalErrorDetails`. */
+const GENERIC = /^An internal error occurred\. Reference: [0-9a-f]{8}$/;
+
+describe("POST /api/dashboard/projects/sync: a failed read answers 500", () => {
+  it("a rejecting user read answers the route's 500 shape without its error text, no step, no GitHub call, nothing written", async () => {
+    vi.useFakeTimers();
+    rows.push(row(1));
+    stubFetch({});
+    vi.mocked(prisma.user.findUnique).mockRejectedValueOnce(new Error(`database down ${STORED_TOKEN}`));
+    const { res, body } = await run();
+    expect(res.status).toBe(500);
+    expect(body.ok).toBe(false);
+    expect(body.error).toBe("Failed to check the sync");
+    expect(body.details).toMatch(GENERIC);
+    expect(JSON.stringify(body)).not.toContain(STORED_TOKEN);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(prisma.usageLog.findMany).not.toHaveBeenCalled();
+    expectNoWrites();
+    // no step was started, so there is no timer to end either
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a rejecting entry read answers the route's 500 shape without its error text, no write, the step ended", async () => {
+    vi.useFakeTimers();
+    rows.push(row(1), row(2));
+    stubFetch({ [USER_URL]: json(200, { id: 1 }) });
+    vi.mocked(prisma.usageLog.findMany).mockRejectedValueOnce(new Error(`database down ${STORED_TOKEN}`));
+    const { res, body } = await run();
+    expect(res.status).toBe(500);
+    expect(body.ok).toBe(false);
+    expect(body.error).toBe("Failed to check the sync");
+    expect(body.details).toMatch(GENERIC);
+    expect(JSON.stringify(body)).not.toContain(STORED_TOKEN);
+    // the token check happened, no lookup was asked for, nothing was written
+    expect(calls.map((c) => c.url)).toEqual([USER_URL]);
+    expectNoWrites();
+    // step.end() ran: the 60 second budget timer is gone
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

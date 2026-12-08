@@ -757,6 +757,51 @@ describe("POST /api/dashboard/projects/sync/apply: conditional writes", () => {
   });
 });
 
+/** The generic sentence and reference id of `internalErrorDetails`. */
+const GENERIC = /^An internal error occurred\. Reference: [0-9a-f]{8}$/;
+
+describe("POST /api/dashboard/projects/sync/apply: a failed read answers 500", () => {
+  it("a rejecting user read answers the writes' 500 shape without its error text, no fetch, nothing read or written", async () => {
+    vi.useFakeTimers();
+    rows.push(own("A"), own("B"));
+    stubFetch({});
+    vi.mocked(prisma.user.findUnique).mockRejectedValueOnce(new Error(`database down ${STORED_TOKEN}`));
+    const { res, body } = await run({ remove: ["A"], relink: ["B"] });
+    expect(res.status).toBe(500);
+    expect(body.ok).toBe(false);
+    expect(body.error).toBe("Failed to apply the sync");
+    expect(body.details).toMatch(GENERIC);
+    expect(JSON.stringify(body)).not.toContain(STORED_TOKEN);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(findMany()).not.toHaveBeenCalled();
+    expectNoWrites();
+    expect(rows.every((r) => r.deletedAt === null)).toBe(true);
+    // no step was started, so there is no timer to end either
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a rejecting live-entry read answers the writes' 500 shape without its error text, no write, the step ended", async () => {
+    vi.useFakeTimers();
+    rows.push(own("A"), own("B"));
+    stubFetch({ [USER_URL]: json(200, { id: 1 }) });
+    findMany().mockRejectedValueOnce(new Error(`database down ${STORED_TOKEN}`));
+    const { res, body } = await run({ remove: ["A"], relink: ["B"] });
+    expect(res.status).toBe(500);
+    expect(body.ok).toBe(false);
+    expect(body.error).toBe("Failed to apply the sync");
+    expect(body.details).toMatch(GENERIC);
+    expect(JSON.stringify(body)).not.toContain(STORED_TOKEN);
+    // the token check happened, no lookup was asked for, nothing was written
+    expect(calls.map((c) => c.url)).toEqual([USER_URL]);
+    expect(updateMany()).not.toHaveBeenCalled();
+    expectNoHardDelete();
+    expect(rowOf("A").deletedAt).toBeNull();
+    expect(rowOf("B").repoUrl).toBe("https://github.com/owner-b/repo-b");
+    // step.end() ran: the 60 second budget timer is gone
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 /** A stub that counts the requests in flight; `answerAfterMs` of fake time. */
 function slowFetch(answerAfterMs: number, answerFor: (url: string) => Response) {
   const state = { inFlight: 0, maxInFlight: 0, started: 0, aborted: 0 };
