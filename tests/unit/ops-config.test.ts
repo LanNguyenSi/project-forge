@@ -215,6 +215,80 @@ describe("Dockerfile FROM lines", () => {
   });
 });
 
+// No test read .dockerignore before this one: docker-compose.override.yml is
+// gitignored because it carries the deployment secrets, and the builder stage
+// of the Dockerfile does `COPY . .`, so an override left in the build context
+// lands in an image layer. These rules are the only thing keeping it out.
+describe(".dockerignore keeps the secrets-carrying override out of the build context", () => {
+  const ignoreLines = read(".dockerignore")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+
+  // The two override patterns must be the same ones .gitignore uses, so a
+  // file that git keeps off the host's commits also stays out of the context.
+  const gitignoreLines = read(".gitignore")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+
+  it.each(["docker-compose.override.yml", "docker-compose.override.yml.bak-*"])(
+    "carries the .gitignore pattern %s",
+    (pattern) => {
+      expect(gitignoreLines).toContain(pattern);
+      expect(ignoreLines).toContain(pattern);
+    }
+  );
+
+  it("excludes backup copies (*.bak) in the top folder of the context", () => {
+    expect(ignoreLines).toContain("*.bak");
+  });
+
+  // Minimal matcher for the documented .dockerignore semantics: patterns match
+  // the context-relative path with Go filepath.Match rules (`*` stops at `/`),
+  // a pattern that matches a directory excludes everything under it, and a
+  // leading `!` re-includes. Enough to tell these patterns apart without
+  // depending on a Docker daemon in the test run.
+  function excluded(target: string): boolean {
+    const matches = (pattern: string, path: string): boolean => {
+      const source = pattern
+        .split("")
+        .map((ch) => (ch === "*" ? "[^/]*" : ch === "?" ? "[^/]" : ch.replace(/[.+^${}()|[\]\\]/g, "\\$&")))
+        .join("");
+      const re = new RegExp(`^${source}$`);
+      for (let p = path; ; p = p.slice(0, p.lastIndexOf("/"))) {
+        if (re.test(p)) return true;
+        if (!p.includes("/")) return false;
+      }
+    };
+    let isExcluded = false;
+    for (const line of ignoreLines) {
+      const negated = line.startsWith("!");
+      const pattern = (negated ? line.slice(1) : line).replace(/^\/+/, "");
+      if (matches(pattern, target)) isExcluded = !negated;
+    }
+    return isExcluded;
+  }
+
+  // One row per context path: the override and its backups go, the committed
+  // template and the tracked compose file stay, and the pre-existing rules
+  // still work.
+  it.each([
+    ["docker-compose.override.yml", true],
+    ["docker-compose.override.yml.bak-20261211-091500", true],
+    ["secrets.bak", true],
+    ["docs/notes.bak", false],
+    ["docker-compose.override.example.yml", false],
+    ["docker-compose.yml", false],
+    ["lib/ai-provider.ts", false],
+    [".env", true],
+    [".env.local", true],
+    ["node_modules/openai/client.js", true],
+  ])("build context path %s excluded: %s", (target, expected) => {
+    expect(excluded(target)).toBe(expected);
+  });
+});
+
 describe(".github/workflows/ci.yml docker-build job", () => {
   // Text-level (the compose checks above parse YAML): the job block runs from its name to
   // the next top-level job key or the end of the file.
@@ -526,9 +600,9 @@ describe("docker-compose.yml resource limits", () => {
 
   // Memory peaks read in production from the cgroup memory.peak
   // counter of each container: app 177 MiB, planforge
-  // 60 MiB. The deployed limits are about 2x these peaks (1 GiB floor for
-  // the app); this floor keeps normal work (a publish batch, a large
-  // scaffold) clear of an OOM kill even if a limit is retuned downward.
+  // 60 MiB. The deployed limits are round sizes, not multiples of those peaks:
+  // 1 GiB is about 5.8x the app peak and 512 MiB about 8.5x the planforge one.
+  // The check below only pins the headroom a retune must not fall under.
   const APP_PEAK_BYTES = 177 * 1024 ** 2;
   const PLANFORGE_PEAK_BYTES = 60 * 1024 ** 2;
   const MIN_HEADROOM = 1.5;

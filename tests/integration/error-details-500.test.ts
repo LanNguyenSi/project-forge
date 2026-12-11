@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { APIConnectionTimeoutError, APIUserAbortError } from "openai";
 
 /**
  * Route-level 500 bodies: a thrown error's text must not reach `details`;
@@ -37,7 +38,16 @@ afterEach(() => {
 });
 
 describe("POST /api/ai-assist 500 body", () => {
-  it("hides the provider error text", async () => {
+  // Three ways the provider call can end, each carrying the same leak-prone
+  // text: a plain provider failure, the per-attempt timeout the OpenAI SDK
+  // raised on its own, and the abort error the overall deadline of
+  // lib/ai-provider.ts raises (tests/unit/ai-provider-deadline.test.ts pins
+  // that class). None of the text may reach the body.
+  it.each([
+    { label: "provider failure", error: () => new Error(THROWN) },
+    { label: "per-attempt timeout", error: () => new APIConnectionTimeoutError({ message: THROWN }) },
+    { label: "overall deadline", error: () => new APIUserAbortError({ message: THROWN }) },
+  ])("hides the provider error text after a $label", async ({ error }) => {
     vi.doMock("next-auth", () => ({
       getServerSession: vi.fn().mockResolvedValue({ user: { id: "user-1" } }),
     }));
@@ -51,7 +61,7 @@ describe("POST /api/ai-assist 500 body", () => {
         maxContextChars: 50_000,
       }),
       generateStructuredJson: vi.fn(async () => {
-        throw new Error(THROWN);
+        throw error();
       }),
     }));
     const { POST } = await import("../../app/api/ai-assist/route");

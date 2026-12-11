@@ -8,3 +8,16 @@ coverage
 .env.*
 *.db
 *.db-journal
+
+# The VPS-side override and its backups carry the deployment secrets
+# (NEXTAUTH_SECRET, docs/deployment.md "Required secrets"), so they must not
+# reach the build context: the builder stage's `COPY . .` would bake them into
+# a layer of the image. Same override patterns as .gitignore, plus `*.bak` for
+# other backup copies in the top folder (the pattern does not reach into
+# subfolders). The committed template
+# docker-compose.override.example.yml is not matched by any of these and stays
+# in the context. tests/unit/ops-config.test.ts pins the rules and that the
+# template stays.
+docker-compose.override.yml
+docker-compose.override.yml.bak-*
+*.bak

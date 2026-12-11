@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { APIConnectionTimeoutError, APIUserAbortError } from "openai";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
@@ -386,5 +387,80 @@ Lock scope, assumptions, and engineering baseline.
     await expect(
       fs.access(path.join(tempDir, "tasks", "900-blueprint-fit-review.md"))
     ).rejects.toThrow();
+  });
+});
+
+// The AI branch of runPostScaffoldReview had no test before this one: every
+// other test here runs with no provider configured, so evaluateFitWithAi is
+// skipped rather than answered. Two rows for the two ways an AI call can end:
+// the per-attempt timeout the OpenAI SDK raised on its own, and the abort
+// error the overall deadline of lib/ai-provider.ts raises (class pinned by
+// tests/unit/ai-provider-deadline.test.ts). The caller answers both the same
+// way: the request still completes, with the deterministic verdict.
+describe("post-scaffold review when the AI fit assessment ends in an error", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.map((dir) => fs.rm(dir, { recursive: true, force: true })));
+    tempDirs.length = 0;
+    vi.resetModules();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { label: "per-attempt timeout", error: () => new APIConnectionTimeoutError() },
+    { label: "overall deadline", error: () => new APIUserAbortError() },
+  ])("answers a $label with the deterministic review", async ({ error }) => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "project-forge-review-ai-error-"));
+    tempDirs.push(tempDir);
+    await fs.mkdir(path.join(tempDir, "tasks"), { recursive: true });
+    await fs.writeFile(
+      path.join(tempDir, "scaffoldkit-input.json"),
+      JSON.stringify(
+        {
+          projectName: "demo",
+          blueprint: "rest-api",
+          blueprintConfidence: "weak",
+          agentMustCreateStructure: true,
+        },
+        null,
+        2
+      )
+    );
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The module graph of this file already holds the real lib/ai-provider
+    // (the static import above), so the mock below only takes effect for an
+    // import made after a reset.
+    vi.resetModules();
+    vi.doMock("@/lib/ai-provider", () => ({
+      getAiCapabilities: () => ({
+        enabled: true,
+        provider: "groq",
+        model: "openai/gpt-oss-120b",
+        features: { magicFill: true, intakeEnrichment: true, postScaffoldReview: true },
+        maxContextChars: 50_000,
+      }),
+      generateStructuredJson: vi.fn(async () => {
+        throw error();
+      }),
+    }));
+    const { runPostScaffoldReview: runWithFailingAi } = await import(
+      "../../lib/post-scaffold-review"
+    );
+
+    const review = await runWithFailingAi(tempDir);
+
+    // No AI assessment, and the provider/model of the capabilities that were
+    // configured rather than of an answered call.
+    expect(review.aiUsed).toBe(false);
+    expect(review.aiAssessment).toBeUndefined();
+    expect(review.provider).toBe("groq");
+    expect(review.model).toBe("openai/gpt-oss-120b");
+    // The verdict is the deterministic one for a weak blueprint, so the failed
+    // call changed nothing about it, and the follow-up gate still landed.
+    expect(review.verdict.status).toBe("review-recommended");
+    expect(review.followUpTask?.path).toBe("tasks/900-blueprint-fit-review.md");
+    expect(warnSpy).toHaveBeenCalled();
   });
 });
