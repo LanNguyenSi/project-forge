@@ -273,14 +273,14 @@ describe(".dockerignore keeps secrets-carrying files out of the build context", 
   }
 
   // One row per excluded kind of file and per file that must stay. Every
-  // exclusion depends on exactly one .dockerignore line, so deleting that line
-  // fails the row (and a pattern no row needs is dead weight, to be dropped);
+  // .dockerignore rule has at least one row that fails without it (a pattern
+  // no row needs is dead weight, to be dropped);
   // every stay row fails if a line grows too broad or re-includes.
   it.each([
     // The secrets file in every spelling, in the top folder and below.
     ["docker-compose.override.yml", true],
-    ["docker-compose.override.yaml", true],
-    ["compose.override.yml", true],
+    ["deploy/docker-compose.override.yaml", true],
+    ["deploy/compose.override.yml", true],
     ["deploy/compose.override.yaml", true],
     // Its backup copies: ~, .orig, .old, .save and .bak-<date> forms.
     ["docker-compose.override.yml~", true],
@@ -296,7 +296,7 @@ describe(".dockerignore keeps secrets-carrying files out of the build context", 
     ["docs/notes.bak", true],
     // SQLite files, companions and copies in any folder; prisma/db/project-
     // forge.db is the local database `make dev` creates, with the password
-    // hashes and API tokens.
+    // hashes and GitHub tokens.
     ["prisma/db/project-forge.db", true],
     ["backups/project-forge.db", true],
     ["project-forge.db-journal", true],
