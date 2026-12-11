@@ -9,7 +9,7 @@ import {
   AI_CALLS_ON_SLOWEST_ROUTE,
   GIT_COMMANDS_AT_DEFAULT_TIMEOUT,
 } from "@/lib/db";
-import { AI_REQUEST_TIMEOUT_MS, AI_MAX_RETRIES } from "@/lib/ai-provider";
+import { AI_REQUEST_TIMEOUT_MS, AI_MAX_RETRIES, AI_TOTAL_DEADLINE_MS } from "@/lib/ai-provider";
 
 /**
  * The reservation invariant of lib/db.ts: every outbound call a publishing
@@ -67,6 +67,13 @@ describe("reservation window bounds", () => {
     // tests/integration/projects-route-ai-call-count.test.ts.
     const oneAiCallMs = AI_REQUEST_TIMEOUT_MS * (1 + AI_MAX_RETRIES);
     expect(oneAiCallMs).toBe(90000);
+    // The one overall deadline a generateStructuredJson() call is raced
+    // against (lib/ai-provider.ts) must equal this term: it is what bounds
+    // the real call the sum is counting. tests/unit/ai-provider-deadline.
+    // test.ts advances its fake clock by AI_TOTAL_DEADLINE_MS itself, so
+    // only this pin catches a definition that drifted from the per-call term
+    // (multiplied out, or without the retry factor).
+    expect(AI_TOTAL_DEADLINE_MS).toBe(oneAiCallMs);
     const termsWithoutAi =
       GENERATION_TIMEOUT_MS +
       GITHUB_REPO_CREATE_TIMEOUT_MS +

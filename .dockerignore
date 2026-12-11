@@ -4,20 +4,40 @@ node_modules
 .next
 .git
 coverage
-.env
-.env.*
-*.db
-*.db-journal
 
-# The VPS-side override and its backups carry the deployment secrets
-# (NEXTAUTH_SECRET, docs/deployment.md "Required secrets"), so they must not
-# reach the build context: the builder stage's `COPY . .` would bake them into
-# a layer of the image. Same override patterns as .gitignore, plus `*.bak` for
-# other backup copies in the top folder (the pattern does not reach into
-# subfolders). The committed template
-# docker-compose.override.example.yml is not matched by any of these and stays
-# in the context. tests/unit/ops-config.test.ts pins the rules and that the
-# template stays.
-docker-compose.override.yml
-docker-compose.override.yml.bak-*
-*.bak
+# Secrets and their backups. `docker-compose.override.yml` carries the
+# deployment secrets (NEXTAUTH_SECRET, docs/deployment.md "Required secrets")
+# and the builder stage's `COPY . .` took it into a layer of the builder
+# stage and the build cache; the runner stage copies single folders only, so
+# the final image never contained it, and `docker builder prune` removes the
+# stale layer from the cache. Excluded: every override spelling
+# (docker-compose.override.yml, docker-compose.override.yaml,
+# compose.override.yml, compose.override.yaml) and its backup copies (`~`,
+# `.orig`, `.old`, `.save`, `.bak-<date>`), `.env` files and `*.bak` copies,
+# each in the top folder and in any folder below (`**/`). The committed
+# template docker-compose.override.example.yml is matched by none of these
+# and stays in the context.
+
+# Local SQLite databases. `prisma/db/project-forge.db` is the database
+# `make dev` creates (password hashes, API tokens) and
+# `COPY --from=builder /app/prisma` carried it into the final image: an image
+# built from a checkout that has a prisma/db folder must be rebuilt and the
+# old image deleted. Excluded: every `*.db`, its companions (`-journal`,
+# `-wal`, `-shm`) and its copies (`.pre-migrate-<date>`, `.restore`,
+# `.manual-<date>`) in any folder, plus the two database folders .gitignore
+# names.
+
+# tests/unit/ops-config.test.ts pins every rule below: its path table holds
+# one row per excluded kind of file and per file that must stay, each
+# exclusion depending on exactly one line here.
+**/.env*
+**/*.db
+**/*.db-*
+**/*.db.*
+prisma/db
+db
+**/docker-compose.override.yml*
+**/docker-compose.override.yaml*
+**/compose.override.yml*
+**/compose.override.yaml*
+**/*.bak

@@ -215,46 +215,48 @@ describe("Dockerfile FROM lines", () => {
   });
 });
 
-// No test read .dockerignore before this one: docker-compose.override.yml is
-// gitignored because it carries the deployment secrets, and the builder stage
-// of the Dockerfile does `COPY . .`, so an override left in the build context
-// lands in an image layer. These rules are the only thing keeping it out.
-describe(".dockerignore keeps the secrets-carrying override out of the build context", () => {
+// docker-compose.override.yml carries the deployment secrets, and the builder
+// stage of the Dockerfile does `COPY . .`: with the file in the context it
+// lands in a layer of the builder stage and in the build cache (the runner
+// stage copies single folders only, so the final image never held it; a
+// rebuild leaves the old layer in the cache until `docker builder prune`).
+// The local SQLite database reached further: `COPY --from=builder /app/prisma`
+// carried prisma/db/project-forge.db into the final image whenever the image
+// was built from a checkout that had that folder, so such an image must be
+// rebuilt and the old one deleted. These rules are the only thing keeping
+// those files out of the context.
+describe(".dockerignore keeps secrets-carrying files out of the build context", () => {
   const ignoreLines = read(".dockerignore")
     .split("\n")
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith("#"));
 
-  // The two override patterns must be the same ones .gitignore uses, so a
-  // file that git keeps off the host's commits also stays out of the context.
-  const gitignoreLines = read(".gitignore")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("#"));
-
-  it.each(["docker-compose.override.yml", "docker-compose.override.yml.bak-*"])(
-    "carries the .gitignore pattern %s",
-    (pattern) => {
-      expect(gitignoreLines).toContain(pattern);
-      expect(ignoreLines).toContain(pattern);
-    }
-  );
-
-  it("excludes backup copies (*.bak) in the top folder of the context", () => {
-    expect(ignoreLines).toContain("*.bak");
-  });
-
   // Minimal matcher for the documented .dockerignore semantics: patterns match
-  // the context-relative path with Go filepath.Match rules (`*` stops at `/`),
-  // a pattern that matches a directory excludes everything under it, and a
-  // leading `!` re-includes. Enough to tell these patterns apart without
-  // depending on a Docker daemon in the test run.
+  // the context-relative path with Go filepath.Match rules (`*` stops at `/`,
+  // `**/` matches zero or more folders, so `**/x` matches x in the top folder
+  // and in any folder below), a pattern that matches a directory excludes
+  // everything under it, a leading `!` re-includes and the last matching line
+  // wins. Enough to tell these patterns apart without depending on a Docker
+  // daemon in the test run.
   function excluded(target: string): boolean {
     const matches = (pattern: string, path: string): boolean => {
-      const source = pattern
-        .split("")
-        .map((ch) => (ch === "*" ? "[^/]*" : ch === "?" ? "[^/]" : ch.replace(/[.+^${}()|[\]\\]/g, "\\$&")))
-        .join("");
+      const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+      let source = "";
+      for (let i = 0; i < escaped.length; ) {
+        if (escaped.startsWith("**/", i)) {
+          source += "(?:[^/]+/)*";
+          i += 3;
+        } else if (escaped[i] === "*") {
+          source += "[^/]*";
+          i += 1;
+        } else if (escaped[i] === "?") {
+          source += "[^/]";
+          i += 1;
+        } else {
+          source += escaped[i];
+          i += 1;
+        }
+      }
       const re = new RegExp(`^${source}$`);
       for (let p = path; ; p = p.slice(0, p.lastIndexOf("/"))) {
         if (re.test(p)) return true;
@@ -270,19 +272,53 @@ describe(".dockerignore keeps the secrets-carrying override out of the build con
     return isExcluded;
   }
 
-  // One row per context path: the override and its backups go, the committed
-  // template and the tracked compose file stay, and the pre-existing rules
-  // still work.
+  // One row per excluded kind of file and per file that must stay. Every
+  // exclusion depends on exactly one .dockerignore line, so deleting that line
+  // fails the row (and a pattern no row needs is dead weight, to be dropped);
+  // every stay row fails if a line grows too broad or re-includes.
   it.each([
+    // The secrets file in every spelling, in the top folder and below.
     ["docker-compose.override.yml", true],
+    ["docker-compose.override.yaml", true],
+    ["compose.override.yml", true],
+    ["deploy/compose.override.yaml", true],
+    // Its backup copies: ~, .orig, .old, .save and .bak-<date> forms.
+    ["docker-compose.override.yml~", true],
+    ["docker-compose.override.yml.orig", true],
+    ["deploy/docker-compose.override.yml.old", true],
+    ["secrets/docker-compose.override.yml.save", true],
     ["docker-compose.override.yml.bak-20261211-091500", true],
-    ["secrets.bak", true],
-    ["docs/notes.bak", false],
-    ["docker-compose.override.example.yml", false],
-    ["docker-compose.yml", false],
-    ["lib/ai-provider.ts", false],
+    // .env files and *.bak copies, top folder and below.
     [".env", true],
     [".env.local", true],
+    ["client/.env.production", true],
+    ["secrets.bak", true],
+    ["docs/notes.bak", true],
+    // SQLite files, companions and copies in any folder; prisma/db/project-
+    // forge.db is the local database `make dev` creates, with the password
+    // hashes and API tokens.
+    ["prisma/db/project-forge.db", true],
+    ["backups/project-forge.db", true],
+    ["project-forge.db-journal", true],
+    ["prisma/project-forge.db-wal", true],
+    ["prisma/project-forge.db-shm", true],
+    ["prisma/project-forge.db.pre-migrate-20261027T132758Z", true],
+    ["prisma/project-forge.db.restore", true],
+    ["prisma/project-forge.db.manual-20261027T132758Z", true],
+    // The two database folders .gitignore names.
+    ["prisma/db", true],
+    ["db", true],
+    // Files that must stay: the committed template, the tracked compose file,
+    // the schema, the migrations and the source.
+    ["docker-compose.override.example.yml", false],
+    ["docker-compose.yml", false],
+    ["prisma/schema.prisma", false],
+    ["prisma/migrations/migration_lock.toml", false],
+    ["prisma/migrations/20261027000000_baseline/migration.sql", false],
+    ["lib/db.ts", false],
+    ["lib/ai-provider.ts", false],
+    // Pre-existing rules still work.
+    [".env.example", true],
     ["node_modules/openai/client.js", true],
   ])("build context path %s excluded: %s", (target, expected) => {
     expect(excluded(target)).toBe(expected);

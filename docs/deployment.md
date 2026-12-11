@@ -308,17 +308,20 @@ override (see [Docker Compose](#docker-compose)), so raise them in
 `docker-compose.yml` for those deploys. The limits take effect when the
 containers are next recreated, that is with the next deploy.
 
-A limit raised in `docker-compose.yml` is a change to a tracked file, so it
-belongs in a commit on your own fork: that is the only form in which the
-`git pull` of the next deploy carries it along. Editing the file on the host
-and nowhere else is the trap: `make deploy` and `make pull` run `git pull`
-before compose, and while upstream leaves the file alone a local edit survives,
-but the moment an upstream change touches the same file the pull refuses
-("Your local changes to the following files would be overwritten by merge")
-and the deploy stops before anything is built or recreated. Commit the change
-(then the pull is a fast-forward or a merge of your own commit) or restore the
-file with `git checkout -- docker-compose.yml` before pulling. The same holds
-for the router labels under [Routing](#routing).
+A limit raised in `docker-compose.yml` is a change to a tracked file: commit
+it and push to the fork the host pulls from, because that is the only form
+the `git pull` of the next deploy carries along (`make deploy` and `make
+pull` run that pull before compose). Keeping the change on the host is the
+trap: an uncommitted edit survives only while upstream leaves the file
+alone, and the moment an upstream change touches it the pull refuses ("Your
+local changes to the following files would be overwritten by merge"); a
+commit that exists only on the host is no better, because once upstream
+moves the branches are divergent and `git pull` stops with "Need to specify
+how to reconcile divergent branches" (git's default configuration). Either
+way the deploy stops before anything is built or recreated. The fix is the
+push to your fork, or restoring the file with `git checkout --
+docker-compose.yml` before pulling. The same holds for the router labels
+under [Routing](#routing).
 
 ### Deploys and running requests
 
