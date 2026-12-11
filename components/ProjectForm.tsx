@@ -449,6 +449,7 @@ export function ProjectForm({ onSubmit, isLoading = false, initialValues }: Proj
           onChange={(e) => setFeaturesText(e.target.value)}
           placeholder={"user authentication\ndashboard with analytics\nREST API"}
           maxLength={GENERATE_FEATURES_MAX_CHARS}
+          required
           rows={4}
         />
       </Field>
@@ -471,6 +472,7 @@ export function ProjectForm({ onSubmit, isLoading = false, initialValues }: Proj
           onChange={(e) => setTargetUsersText(e.target.value)}
           placeholder={"developers\ninternal team"}
           maxLength={GENERATE_TARGET_USERS_MAX_CHARS}
+          required
           rows={2}
         />
       </Field>

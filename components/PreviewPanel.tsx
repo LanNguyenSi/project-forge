@@ -1,8 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import type { GenerationPreview, FileTreeNode } from "@/lib/types";
 import { Button, Card, Badge } from "@/components/ui/primitives";
+
+const TABS = ["tasks", "architecture", "files"] as const;
+type PreviewTab = (typeof TABS)[number];
 
 interface PreviewPanelProps {
   preview: GenerationPreview;
@@ -17,7 +20,27 @@ export function PreviewPanel({
   onBack,
   isPublishing = false,
 }: PreviewPanelProps) {
-  const [activeTab, setActiveTab] = useState<"tasks" | "architecture" | "files">("tasks");
+  const [activeTab, setActiveTab] = useState<PreviewTab>("tasks");
+  const tabRefs = useRef<Record<PreviewTab, HTMLButtonElement | null>>({
+    tasks: null,
+    architecture: null,
+    files: null,
+  });
+
+  // Arrow keys wrap around, Home and End jump to the ends; the new tab is
+  // selected and takes focus (automatic activation).
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, tab: PreviewTab) => {
+    const index = TABS.indexOf(tab);
+    let next: number;
+    if (event.key === "ArrowRight") next = (index + 1) % TABS.length;
+    else if (event.key === "ArrowLeft") next = (index - 1 + TABS.length) % TABS.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = TABS.length - 1;
+    else return;
+    event.preventDefault();
+    setActiveTab(TABS[next]);
+    tabRefs.current[TABS[next]]?.focus();
+  };
   const scaffoldFitVariant =
     preview.scaffoldFit?.status === "ok"
       ? "success"
@@ -98,15 +121,21 @@ export function PreviewPanel({
         </div>
 
         {/* Tabs */}
-        <div className="flex border-b border-forge-steel" role="tablist">
-          {(["tasks", "architecture", "files"] as const).map((tab) => (
+        <div className="flex border-b border-forge-steel" role="tablist" aria-label="Preview sections">
+          {TABS.map((tab) => (
             <button
               key={tab}
+              ref={(el) => {
+                tabRefs.current[tab] = el;
+              }}
+              type="button"
               role="tab"
               aria-selected={activeTab === tab}
-              aria-controls={`panel-${tab}`}
+              aria-controls="preview-tabpanel"
+              tabIndex={activeTab === tab ? 0 : -1}
               id={`tab-${tab}`}
               onClick={() => setActiveTab(tab)}
+              onKeyDown={(event) => handleTabKeyDown(event, tab)}
               className={`px-6 py-3 text-sm font-medium capitalize transition-colors ${
                 activeTab === tab
                   ? "border-b-2 border-ember text-ember"
@@ -122,7 +151,7 @@ export function PreviewPanel({
         <div
           className="p-6 max-h-[60vh] sm:max-h-96 overflow-y-auto"
           role="tabpanel"
-          id={`panel-${activeTab}`}
+          id="preview-tabpanel"
           aria-labelledby={`tab-${activeTab}`}
         >
           {activeTab === "tasks" && (

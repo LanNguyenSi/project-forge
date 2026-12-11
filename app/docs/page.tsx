@@ -10,6 +10,7 @@ import { Card, CardHeader, Alert } from "@/components/ui/primitives";
 import { PublicNav } from "@/components/layout/PublicNav";
 import { MAIN_CONTENT_ID } from "@/components/layout/SkipLink";
 import { patchServerSelect } from "./patch-server-select";
+import { watchAuthorizeDialog } from "./authorize-dialog";
 
 const SwaggerUI = dynamic(() => import("swagger-ui-react"), { ssr: false });
 
@@ -24,7 +25,11 @@ const SwaggerUI = dynamic(() => import("swagger-ui-react"), { ssr: false });
  * - it renders the API title as a second `h1` and the tag groups as `h3`, so the
  *   page has two top-level headings and skips the `h2` level. The title is
  *   announced as a level 2 heading (the page's own `h1` stays the only level 1),
- *   which leaves the tag headings as the level 3 they already are.
+ *   which leaves the tag headings as the level 3 they already are;
+ * - its Authorize modal is plain divs, so it is not announced as a dialog, does
+ *   not take or return focus and ignores Escape; `watchAuthorizeDialog` adds
+ *   the dialog role, name and modality, focus entry, a Tab wrap, Escape to close
+ *   and focus return to the opener.
  */
 function SwaggerWithNamedServerSelect() {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -32,16 +37,21 @@ function SwaggerWithNamedServerSelect() {
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
+    const authorizeDialog = watchAuthorizeDialog(root);
     const fixSwaggerMarkup = () => {
       root.querySelectorAll<HTMLSelectElement>(".servers select").forEach(patchServerSelect);
       root.querySelectorAll<HTMLElement>(".info h1.title").forEach((title) => {
         if (title.getAttribute("aria-level") !== "2") title.setAttribute("aria-level", "2");
       });
+      authorizeDialog.patch();
     };
     fixSwaggerMarkup();
     const observer = new MutationObserver(fixSwaggerMarkup);
     observer.observe(root, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      authorizeDialog.dispose();
+    };
   }, []);
 
   return (
