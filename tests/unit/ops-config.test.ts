@@ -215,6 +215,116 @@ describe("Dockerfile FROM lines", () => {
   });
 });
 
+// docker-compose.override.yml carries the deployment secrets, and the builder
+// stage of the Dockerfile does `COPY . .`: with the file in the context it
+// lands in a layer of the builder stage and in the build cache (the runner
+// stage copies single folders only, so the final image never held it; a
+// rebuild leaves the old layer in the cache until `docker builder prune`).
+// The local SQLite database reached further: `COPY --from=builder /app/prisma`
+// carried prisma/db/project-forge.db into the final image whenever the image
+// was built from a checkout that had that folder, so such an image must be
+// rebuilt and the old one deleted. These rules are the only thing keeping
+// those files out of the context.
+describe(".dockerignore keeps secrets-carrying files out of the build context", () => {
+  const ignoreLines = read(".dockerignore")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"));
+
+  // Minimal matcher for the documented .dockerignore semantics: patterns match
+  // the context-relative path with Go filepath.Match rules (`*` stops at `/`,
+  // `**/` matches zero or more folders, so `**/x` matches x in the top folder
+  // and in any folder below), a pattern that matches a directory excludes
+  // everything under it, a leading `!` re-includes and the last matching line
+  // wins. Enough to tell these patterns apart without depending on a Docker
+  // daemon in the test run.
+  function excluded(target: string): boolean {
+    const matches = (pattern: string, path: string): boolean => {
+      const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+      let source = "";
+      for (let i = 0; i < escaped.length; ) {
+        if (escaped.startsWith("**/", i)) {
+          source += "(?:[^/]+/)*";
+          i += 3;
+        } else if (escaped[i] === "*") {
+          source += "[^/]*";
+          i += 1;
+        } else if (escaped[i] === "?") {
+          source += "[^/]";
+          i += 1;
+        } else {
+          source += escaped[i];
+          i += 1;
+        }
+      }
+      const re = new RegExp(`^${source}$`);
+      for (let p = path; ; p = p.slice(0, p.lastIndexOf("/"))) {
+        if (re.test(p)) return true;
+        if (!p.includes("/")) return false;
+      }
+    };
+    let isExcluded = false;
+    for (const line of ignoreLines) {
+      const negated = line.startsWith("!");
+      const pattern = (negated ? line.slice(1) : line).replace(/^\/+/, "");
+      if (matches(pattern, target)) isExcluded = !negated;
+    }
+    return isExcluded;
+  }
+
+  // One row per excluded kind of file and per file that must stay. Every
+  // .dockerignore rule has at least one row that fails without it (a pattern
+  // no row needs is dead weight, to be dropped);
+  // every stay row fails if a line grows too broad or re-includes.
+  it.each([
+    // The secrets file in every spelling, in the top folder and below.
+    ["docker-compose.override.yml", true],
+    ["deploy/docker-compose.override.yaml", true],
+    ["deploy/compose.override.yml", true],
+    ["deploy/compose.override.yaml", true],
+    // Its backup copies: ~, .orig, .old, .save and .bak-<date> forms.
+    ["docker-compose.override.yml~", true],
+    ["docker-compose.override.yml.orig", true],
+    ["deploy/docker-compose.override.yml.old", true],
+    ["secrets/docker-compose.override.yml.save", true],
+    ["docker-compose.override.yml.bak-20261211-091500", true],
+    // .env files and *.bak copies, top folder and below.
+    [".env", true],
+    [".env.local", true],
+    ["client/.env.production", true],
+    ["secrets.bak", true],
+    ["docs/notes.bak", true],
+    // SQLite files, companions and copies in any folder; prisma/db/project-
+    // forge.db is the local database `make dev` creates, with the password
+    // hashes and GitHub tokens.
+    ["prisma/db/project-forge.db", true],
+    ["backups/project-forge.db", true],
+    ["project-forge.db-journal", true],
+    ["prisma/project-forge.db-wal", true],
+    ["prisma/project-forge.db-shm", true],
+    ["prisma/project-forge.db.pre-migrate-20261027T132758Z", true],
+    ["prisma/project-forge.db.restore", true],
+    ["prisma/project-forge.db.manual-20261027T132758Z", true],
+    // The two database folders .gitignore names.
+    ["prisma/db", true],
+    ["db", true],
+    // Files that must stay: the committed template, the tracked compose file,
+    // the schema, the migrations and the source.
+    ["docker-compose.override.example.yml", false],
+    ["docker-compose.yml", false],
+    ["prisma/schema.prisma", false],
+    ["prisma/migrations/migration_lock.toml", false],
+    ["prisma/migrations/20261027000000_baseline/migration.sql", false],
+    ["lib/db.ts", false],
+    ["lib/ai-provider.ts", false],
+    // Pre-existing rules still work.
+    [".env.example", true],
+    ["node_modules/openai/client.js", true],
+  ])("build context path %s excluded: %s", (target, expected) => {
+    expect(excluded(target)).toBe(expected);
+  });
+});
+
 describe(".github/workflows/ci.yml docker-build job", () => {
   // Text-level (the compose checks above parse YAML): the job block runs from its name to
   // the next top-level job key or the end of the file.
@@ -526,9 +636,9 @@ describe("docker-compose.yml resource limits", () => {
 
   // Memory peaks read in production from the cgroup memory.peak
   // counter of each container: app 177 MiB, planforge
-  // 60 MiB. The deployed limits are about 2x these peaks (1 GiB floor for
-  // the app); this floor keeps normal work (a publish batch, a large
-  // scaffold) clear of an OOM kill even if a limit is retuned downward.
+  // 60 MiB. The deployed limits are round sizes, not multiples of those peaks:
+  // 1 GiB is about 5.8x the app peak and 512 MiB about 8.5x the planforge one.
+  // The check below only pins the headroom a retune must not fall under.
   const APP_PEAK_BYTES = 177 * 1024 ** 2;
   const PLANFORGE_PEAK_BYTES = 60 * 1024 ** 2;
   const MIN_HEADROOM = 1.5;

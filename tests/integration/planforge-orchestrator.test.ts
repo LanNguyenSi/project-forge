@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { APIConnectionTimeoutError, APIUserAbortError } from "openai";
 
 describe("planforge intake orchestration", () => {
   afterEach(() => {
@@ -458,35 +459,46 @@ describe("planforge intake orchestration", () => {
     expect(warnSpy).toHaveBeenCalled();
   });
 
-  it("falls back to deterministic intake when the AI call throws (fallback path intact)", async () => {
-    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.doMock("@/lib/ai-provider", () => ({
-      getAiCapabilities: () => ({
-        enabled: true,
-        provider: "local",
-        model: "qwen-local",
-        features: { magicFill: true, intakeEnrichment: true, postScaffoldReview: true },
-        maxContextChars: 20_000,
-      }),
-      generateStructuredJson: vi.fn(async () => {
-        throw new Error("provider exploded");
-      }),
-    }));
+  // Two ways an AI call can end: the per-attempt timeout the OpenAI SDK raised
+  // on its own, and the abort error the overall deadline of
+  // lib/ai-provider.ts raises (tests/unit/ai-provider-deadline.test.ts pins
+  // that class). The intake fallback must not care which one it gets, and in
+  // particular must not start treating the deadline as a crash.
+  it.each([
+    { label: "per-attempt timeout", error: () => new APIConnectionTimeoutError() },
+    { label: "overall deadline", error: () => new APIUserAbortError() },
+  ])(
+    "falls back to deterministic intake when the AI call ends in a $label (fallback path intact)",
+    async ({ error }) => {
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.doMock("@/lib/ai-provider", () => ({
+        getAiCapabilities: () => ({
+          enabled: true,
+          provider: "local",
+          model: "qwen-local",
+          features: { magicFill: true, intakeEnrichment: true, postScaffoldReview: true },
+          maxContextChars: 20_000,
+        }),
+        generateStructuredJson: vi.fn(async () => {
+          throw error();
+        }),
+      }));
 
-    const { buildPlanforgeInput } = await import("../../lib/planforge-orchestrator");
+      const { buildPlanforgeInput } = await import("../../lib/planforge-orchestrator");
 
-    const result = await buildPlanforgeInput({
-      projectName: "demo-app",
-      summary: "An internal portal.",
-      features: ["dashboard"],
-      constraints: ["TypeScript only"],
-      targetUsers: ["staff"],
-    });
+      const result = await buildPlanforgeInput({
+        projectName: "demo-app",
+        summary: "An internal portal.",
+        features: ["dashboard"],
+        constraints: ["TypeScript only"],
+        targetUsers: ["staff"],
+      });
 
-    expect(result.orchestration.mode).toBe("deterministic");
-    expect(result.orchestration.aiUsed).toBe(false);
-    // Genuine AI errors still produce the deterministic mapping, not a crash.
-    expect(result.planforgeInput.constraints).toEqual(["TypeScript only"]);
-    expect(warnSpy).toHaveBeenCalled();
-  });
+      expect(result.orchestration.mode).toBe("deterministic");
+      expect(result.orchestration.aiUsed).toBe(false);
+      // Genuine AI errors still produce the deterministic mapping, not a crash.
+      expect(result.planforgeInput.constraints).toEqual(["TypeScript only"]);
+      expect(warnSpy).toHaveBeenCalled();
+    }
+  );
 });

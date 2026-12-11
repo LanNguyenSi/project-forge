@@ -291,10 +291,12 @@ it; mismatched values cause `app` to get 401s from `planforge`.
 
 Both services set `mem_limit`, `cpus` and `pids_limit` (Compose v2 service
 keys, enforced by `docker compose` on a non-swarm deploy): `app` gets `1g`,
-`2` and `512`, `planforge` gets `512m`, `1` and `512`. The memory limits are
-about 2x the production memory peaks read from cgroup `memory.peak` (app
-177 MiB, planforge 60 MiB), with a 1 GiB floor for the app; Node reads the
-cgroup memory limit for its default heap, so no `NODE_OPTIONS` change is
+`2` and `512`, `planforge` gets `512m`, `1` and `512`. The production memory
+peaks read from cgroup `memory.peak` are 177 MiB (`app`) and 60 MiB
+(`planforge`), so the two limits are not a multiple of their peaks but round
+sizes well above them: `1g` is about 5.8x the `app` peak and `512m` about 8.5x
+the `planforge` peak. Node reads the cgroup memory limit for its default heap,
+so no `NODE_OPTIONS` change is
 needed. Read current usage with `docker stats --no-stream` (the `MEM USAGE /
 MEM LIMIT` column pair). At the memory limit the kernel OOM-kills the
 container and `restart: unless-stopped` starts it again: a generate or
@@ -305,6 +307,21 @@ merges service keys); deploys through deploy-panel and agent-relay skip the
 override (see [Docker Compose](#docker-compose)), so raise them in
 `docker-compose.yml` for those deploys. The limits take effect when the
 containers are next recreated, that is with the next deploy.
+
+A limit raised in `docker-compose.yml` is a change to a tracked file: commit
+it and push to the fork the host pulls from, because that is the only form
+the `git pull` of the next deploy carries along (`make deploy` and `make
+pull` run that pull before compose). Keeping the change on the host is the
+trap: an uncommitted edit survives only while upstream leaves the file
+alone, and the moment an upstream change touches it the pull refuses ("Your
+local changes to the following files would be overwritten by merge"); a
+commit that exists only on the host is no better, because once upstream
+moves the branches are divergent and `git pull` stops with "Need to specify
+how to reconcile divergent branches" (git's default configuration). Either
+way the deploy stops before anything is built or recreated. The fix is the
+push to your fork, or restoring the file with `git checkout --
+docker-compose.yml` before pulling. The same holds for the router labels
+under [Routing](#routing).
 
 ### Deploys and running requests
 
@@ -322,8 +339,17 @@ to the `stop_grace_period` of the `app` service (`10m`): the slowest documented
 route (`POST /api/v1/projects`) is bounded at about 490 s by the request
 timeouts in `lib/db.ts`, and `tests/unit/compose-lifecycle.test.ts` recomputes
 that sum from the exported constants and fails when the period drops below it.
-A request still running when the grace period ends is killed (SIGKILL): the
-drain goes no further than this.
+The two AI calls inside that sum are bounded end to end: `lib/ai-provider.ts`
+races every `generateStructuredJson()` against one deadline of
+`AI_REQUEST_TIMEOUT_MS * (1 + AI_MAX_RETRIES)` (90 s per call), which covers
+the attempts, the pause a `Retry-After` / `retry-after-ms` header asks for
+before a retry and the reading of the response body, so a provider that answers
+late, asks for a long retry pause or stalls after the headers cannot stretch
+the route past its share of the sum. What the sum still does not count: the
+route's own request body read, the Prisma and file system calls along the way,
+and the close grace each `runCommand` waits for the child's streams
+(`lib/db.ts`). A request still running when the grace period ends is killed
+(SIGKILL): the drain goes no further than this.
 
 The window between the two containers gets no answers: the draining container
 accepts no new connection, compose starts the new container only after the old
@@ -362,7 +388,11 @@ through deploy-panel and agent-relay skip the override entirely (see
 [Docker Compose](#docker-compose)), so such a deploy keeps the `Host(...)` rule
 of `docker-compose.yml` and publishes no host port. Set your own labels in the
 tracked compose file of your fork, or deploy with the override (`make deploy`,
-or plain `docker compose`).
+or plain `docker compose`). In the tracked file the labels are yours only as a
+commit on your fork: `make deploy` and `make pull` run `git pull` first, and a
+`docker-compose.yml` edited on the host and nowhere else makes that pull fail
+the moment an upstream change touches the same file, so the deploy stops before
+compose runs (see [Resource limits](#resource-limits)).
 
 ### Security headers
 

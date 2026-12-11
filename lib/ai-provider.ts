@@ -1,4 +1,4 @@
-import OpenAI from "openai";
+import OpenAI, { APIUserAbortError } from "openai";
 
 export type AiProviderName = "local" | "groq" | "openai";
 
@@ -58,18 +58,33 @@ const REASONING_TOKEN_HEADROOM = 1024;
 // quota reservation for the whole call, so the client must end well inside
 // RESERVATION_TTL_MS (lib/db.ts). Retries multiply the bound: the worst case
 // of one generateStructuredJson() call is AI_REQUEST_TIMEOUT_MS *
-// (1 + AI_MAX_RETRIES). The SDK defaults (10 min timeout, 2 retries) are
-// many times the reservation TTL, so both are pinned explicitly.
+// (1 + AI_MAX_RETRIES), and that product is the overall deadline the call is
+// raced against (AI_TOTAL_DEADLINE_MS). The SDK defaults (10 min timeout, 2
+// retries) are many times the reservation TTL, so both are pinned explicitly.
 //
-// Two limits of the SDK bound, stated because the reservation math depends
-// on them: the `timeout` is armed per attempt and cleared once the response
-// headers arrive, so a provider that sends headers and then stalls the body
-// is not cut off; and before a retry the SDK sleeps (its own backoff, or the
-// `Retry-After` / `retry-after-ms` header if present), which is waiting
-// outside every attempt's timeout. Both are residuals of the worst-case sum
-// next to RESERVATION_TTL_MS, not covered by the numbers here.
+// Why the extra deadline: neither SDK limit bounds the call on its own. The
+// `timeout` is armed per attempt and cleared once the response headers arrive,
+// so a provider that sends headers and then stalls the body is never cut off,
+// and before a retry the SDK sleeps (its own backoff, or the `Retry-After` /
+// `retry-after-ms` header if present) for as long as that asks, without a
+// ceiling and without looking at any signal; it checks the signal only in the
+// attempt after the sleep. generateStructuredJson() therefore races the whole
+// call against one deadline: attempts, retry waits and reading the response
+// body. On expiry it aborts through the signal the SDK passes to fetch (that
+// also cuts a stalled body read short) and rejects with APIUserAbortError, the
+// same error class an aborted attempt throws, so callers keep handling it like
+// any other AI timeout. What the deadline does not reach: the SDK's own sleep
+// runs on to its end after the abort (the attempt after it then fails on the
+// aborted signal, and the race has already settled, so that rejection is
+// handled rather than unhandled), and outside this file the request body read,
+// Prisma and the close grace stay uncounted, see lib/db.ts.
 export const AI_REQUEST_TIMEOUT_MS = 45_000;
 export const AI_MAX_RETRIES = 1;
+
+// The one overall deadline a generateStructuredJson() call is raced against,
+// as the worst case above. tests/unit/ai-provider-deadline.test.ts pins that
+// the call ends within it for a long Retry-After and for a stalled body.
+export const AI_TOTAL_DEADLINE_MS = AI_REQUEST_TIMEOUT_MS * (1 + AI_MAX_RETRIES);
 
 function isReasoningModel(model: string): boolean {
   return model.startsWith("openai/gpt-oss-");
@@ -169,22 +184,52 @@ export async function generateStructuredJson<T>(
   const reasoning = isReasoningModel(config.model);
   const answerTokens = options?.maxTokens ?? 800;
 
-  const completion = await client.chat.completions.create({
-    model: config.model,
-    messages: [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userPrompt },
-    ],
-    temperature: options?.temperature ?? 0.2,
-    max_tokens: reasoning ? answerTokens + REASONING_TOKEN_HEADROOM : answerTokens,
-    ...(reasoning ? { reasoning_effort: "low" as const } : {}),
-    ...(config.provider === "local" ? {} : { response_format: { type: "json_object" as const } }),
+  // Race the call against the one overall deadline described above. The race
+  // also attaches a reaction to the SDK promise, so the rejection the aborted
+  // attempt raises after an expiry is handled and never an unhandled one.
+  const controller = new AbortController();
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    deadlineTimer = setTimeout(() => {
+      controller.abort();
+      reject(
+        new APIUserAbortError({
+          message:
+            `AI request exceeded the ${AI_TOTAL_DEADLINE_MS} ms overall deadline ` +
+            "(AI_REQUEST_TIMEOUT_MS * (1 + AI_MAX_RETRIES))",
+        })
+      );
+    }, AI_TOTAL_DEADLINE_MS);
   });
 
-  const content = completion.choices[0]?.message?.content ?? "";
-  return {
-    data: parseJsonObject<T>(content),
-    provider: config.provider,
-    model: config.model,
-  };
+  try {
+    const completion = await Promise.race([
+      client.chat.completions.create(
+        {
+          model: config.model,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+          temperature: options?.temperature ?? 0.2,
+          max_tokens: reasoning ? answerTokens + REASONING_TOKEN_HEADROOM : answerTokens,
+          ...(reasoning ? { reasoning_effort: "low" as const } : {}),
+          ...(config.provider === "local" ? {} : { response_format: { type: "json_object" as const } }),
+        },
+        { signal: controller.signal }
+      ),
+      deadline,
+    ]);
+
+    const content = completion.choices[0]?.message?.content ?? "";
+    return {
+      data: parseJsonObject<T>(content),
+      provider: config.provider,
+      model: config.model,
+    };
+  } finally {
+    // A call that ends before the deadline leaves no timer behind; after an
+    // expiry the timer has already fired and clearing it is a no-op.
+    clearTimeout(deadlineTimer);
+  }
 }

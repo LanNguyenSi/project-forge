@@ -46,14 +46,15 @@ export const RESERVATION_TTL_MS = 15 * 60 * 1000;
 // AI_CALLS_ON_SLOWEST_ROUTE (the margin alone would not notice a count that
 // is too low).
 //
-// What the sum does not count: the OpenAI SDK's retry backoff (before a retry
-// it sleeps, and a `Retry-After` / `retry-after-ms` header can add that much
-// waiting per retry, outside the per-attempt timeout), the request body read,
-// which happens after reserveUsage() and is bounded by the byte caps in
-// lib/limits.ts and the Node server's request timeout rather than by a
-// project timer, and the Prisma and file system calls along the way. The AI
-// term is a bound per attempt up to response headers only, see
-// lib/ai-provider.ts. The sum also leaves out runCommand's close grace: each
+// What the sum does not count: the request body read, which happens after
+// reserveUsage() and is bounded by the byte caps in lib/limits.ts and the Node
+// server's request timeout rather than by a project timer, and the Prisma and
+// file system calls along the way. The AI term is the whole call now:
+// lib/ai-provider.ts races every generateStructuredJson() against one deadline
+// of AI_REQUEST_TIMEOUT_MS * (1 + AI_MAX_RETRIES), and that covers the SDK's
+// retry wait (including a `Retry-After` / `retry-after-ms` header it is asked
+// to sleep for) and reading the response body, not just one attempt up to the
+// response headers. The sum also leaves out runCommand's close grace: each
 // call waits up to closeGraceMs (default 2000, lib/subprocess.ts) for the
 // child's stdio streams to end after it exits, and no git call here sets it,
 // so the slowest route pays it once per git call, GIT_COMMANDS_AT_DEFAULT_TIMEOUT
