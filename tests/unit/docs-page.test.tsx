@@ -215,4 +215,122 @@ describe("API docs page", () => {
     expect(pres[0].getAttribute("aria-label")).toBe("Example curl request that creates a project");
     expect(pres[1].getAttribute("aria-label")).toBe("Example git clone command for the generated repository");
   });
+
+  describe("Authorize dialog", () => {
+    // swagger-ui's modal: plain divs with a heading, a close button and inputs,
+    // opened by the Authorize button.
+    function buildDialog(container: HTMLElement) {
+      const servers = container.querySelector(".servers")!.parentElement!;
+      const dialog = document.createElement("div");
+      dialog.className = "dialog-ux";
+      dialog.innerHTML =
+        '<div class="backdrop-ux"></div><div class="modal-ux"><div class="modal-ux-header">' +
+        '<h3>Available authorizations</h3><button type="button" class="close-modal"><svg></svg></button></div>' +
+        '<input id="api_key_value" type="text"><button class="btn modal-btn auth authorize">Authorize</button>' +
+        '<button class="btn modal-btn auth btn-done">Close</button></div>';
+      servers.appendChild(dialog);
+      return dialog;
+    }
+
+    async function setup() {
+      const container = await mountWithPicker();
+      const opener = document.createElement("button");
+      opener.className = "authorize";
+      opener.textContent = "Authorize";
+      container.querySelector(".servers")!.parentElement!.appendChild(opener);
+      const observer = FakeMutationObserver.instances[0];
+      opener.focus();
+      opener.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      const dialog = buildDialog(container);
+      // swagger-ui removes the dialog when its own close button is pressed
+      dialog.querySelector(".close-modal")!.addEventListener("click", () => {
+        dialog.remove();
+        act(() => observer.callback());
+      });
+      act(() => observer.callback());
+      return { dialog, opener, observer };
+    }
+
+    const press = (key: string, init: KeyboardEventInit = {}) =>
+      act(() => {
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
+      });
+
+    it("names the dialog, makes it modal and moves focus in", async () => {
+      const { dialog } = await setup();
+      expect(dialog.getAttribute("role")).toBe("dialog");
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      const title = document.getElementById(dialog.getAttribute("aria-labelledby")!)!;
+      expect(title.textContent).toBe("Available authorizations");
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    it("names the icon-only close button and keeps an existing name", async () => {
+      const { dialog, observer } = await setup();
+      const close = dialog.querySelector(".close-modal")!;
+      expect(close.getAttribute("aria-label")).toBe("Close");
+      close.setAttribute("aria-label", "Dismiss");
+      act(() => observer.callback());
+      expect(close.getAttribute("aria-label")).toBe("Dismiss");
+    });
+
+    it("closes on Escape and returns focus to the opener", async () => {
+      const { dialog, opener } = await setup();
+      press("Escape");
+      expect(dialog.isConnected).toBe(false);
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it("does nothing on Escape when no dialog is open", async () => {
+      const container = await mountWithPicker();
+      const outside = document.createElement("button");
+      container.appendChild(outside);
+      outside.focus();
+      press("Escape");
+      expect(document.activeElement).toBe(outside);
+    });
+
+    // Last and first focusable inside the dialog wrap; focus outside is pulled in.
+    it.each([
+      ["Tab from the last control", false, ".btn-done", ".close-modal"],
+      ["Shift+Tab from the first control", true, ".close-modal", ".btn-done"],
+    ])("wraps %s", async (_name, shiftKey, from, to) => {
+      const { dialog } = await setup();
+      dialog.querySelector<HTMLElement>(from)!.focus();
+      press("Tab", { shiftKey });
+      expect(document.activeElement).toBe(dialog.querySelector(to));
+    });
+
+    it("pulls focus back in when Tab is pressed with focus outside", async () => {
+      const { dialog, opener } = await setup();
+      opener.focus();
+      press("Tab");
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    it("leaves Tab alone with no dialog open and stops listening on unmount", async () => {
+      const container = await mountWithPicker();
+      const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+      document.body.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+      unmountAll();
+      const after = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      document.body.dispatchEvent(after);
+      expect(after.defaultPrevented).toBe(false);
+      expect(container.isConnected).toBe(false);
+    });
+
+    it("does not change the markup again when the observer runs on an unchanged dialog", async () => {
+      const { dialog, observer } = await setup();
+      const setAttribute = vi.spyOn(Element.prototype, "setAttribute");
+      try {
+        act(() => observer.callback());
+        act(() => observer.callback());
+        expect(setAttribute.mock.calls.filter(([name]) => name === "role" || name === "aria-modal")).toHaveLength(0);
+        expect(dialog.getAttribute("role")).toBe("dialog");
+      } finally {
+        setAttribute.mockRestore();
+      }
+    });
+  });
 });

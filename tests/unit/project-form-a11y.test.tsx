@@ -82,4 +82,31 @@ describe("ProjectForm accessible names and heading order", () => {
     expect(await screen.findByRole("heading", { level: 2, name: /AI Magic Fill/ })).toBeTruthy();
     expect(screen.queryByRole("heading", { level: 3, name: /AI Magic Fill/ })).toBeNull();
   });
+
+  it("marks the four needed fields required and leaves Constraints optional", async () => {
+    render(<ProjectForm onSubmit={vi.fn()} />);
+    await screen.findByRole("heading", { level: 2, name: /AI Magic Fill/ });
+    for (const name of ["Project Name", "Summary", "Core Features", "Target Users"]) {
+      expect(screen.getByRole("textbox", { name })).toBeRequired();
+    }
+    expect(screen.getByRole("textbox", { name: "Constraints" })).not.toBeRequired();
+  });
+
+  // The native required check passes a value of spaces or line breaks, so the
+  // alert in handleSubmit is what rejects it.
+  it.each([
+    ["Core Features", "  \n \n", "developers", "Please add at least one core feature."],
+    ["Target Users", "auth", " \n  ", "Please add at least one target user."],
+  ])("rejects a whitespace-only %s with an alert and does not submit", async (_field, features, users, message) => {
+    const onSubmit = vi.fn();
+    const { container } = render(<ProjectForm onSubmit={onSubmit} />);
+    await screen.findByRole("heading", { level: 2, name: /AI Magic Fill/ });
+    fireEvent.change(screen.getByRole("textbox", { name: "Project Name" }), { target: { value: "demo" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Summary" }), { target: { value: "A demo" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Core Features" }), { target: { value: features } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Target Users" }), { target: { value: users } });
+    fireEvent.submit(container.querySelector("form")!);
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
 });

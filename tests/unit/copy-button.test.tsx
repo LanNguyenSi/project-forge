@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
 import { CopyButton } from "@/components/CopyButton";
 
 /**
@@ -22,7 +23,7 @@ let writeText: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  writeText = vi.fn();
+  writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, "clipboard", {
     value: { writeText },
     configurable: true,
@@ -67,24 +68,88 @@ describe("shared CopyButton target size and name", () => {
   });
 });
 
-describe("shared CopyButton click behaviour", () => {
-  it("writes its text to the clipboard on click", () => {
-    const { button } = renderButton();
+async function click(button: HTMLElement) {
+  await act(async () => {
     fireEvent.click(button);
+  });
+}
+
+const glyphClass = (button: HTMLElement) => button.querySelector("svg")?.getAttribute("class") ?? "";
+
+describe("shared CopyButton click behaviour", () => {
+  it("writes its text to the clipboard on click", async () => {
+    const { button } = renderButton();
+    await click(button);
     expect(writeText).toHaveBeenCalledTimes(1);
     expect(writeText).toHaveBeenCalledWith(TEXT);
   });
 
-  it("shows the check glyph after a click and the copy glyph again after 2 s", () => {
+  it("shows the check glyph after a fulfilled write and the copy glyph again after 2 s", async () => {
     const { button } = renderButton();
-    const glyphClass = () => button.querySelector("svg")?.getAttribute("class") ?? "";
-    expect(glyphClass()).not.toContain("text-success");
-    fireEvent.click(button);
-    expect(glyphClass()).toContain("text-success");
+    expect(glyphClass(button)).not.toContain("text-success");
+    await click(button);
+    expect(glyphClass(button)).toContain("text-success");
     act(() => {
       vi.advanceTimersByTime(2000);
     });
-    expect(glyphClass()).not.toContain("text-success");
+    expect(glyphClass(button)).not.toContain("text-success");
+  });
+});
+
+describe("shared CopyButton announces the outcome", () => {
+  it("has the status region in the DOM before the click, empty, and keeps the button name", async () => {
+    const { button } = renderButton();
+    const region = screen.getByRole("status");
+    expect(region).toHaveTextContent("");
+    expect(region).toHaveAttribute("aria-live", "polite");
+    await click(button);
+    // the same node announces the result, and the name did not change
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region).toHaveTextContent("Copied to clipboard");
+    expect(button).toHaveAccessibleName("Copy to clipboard");
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(region).toHaveTextContent("");
+  });
+
+  // Each way a write can fail: the promise rejects, the call throws, there is
+  // no clipboard API. None may show the check or say Copied.
+  it.each([
+    ["a rejected write", () => vi.fn().mockRejectedValue(new Error("denied"))],
+    [
+      "a write that throws",
+      () =>
+        vi.fn(() => {
+          throw new Error("denied");
+        }),
+    ],
+    ["a missing clipboard API", () => undefined],
+  ])("announces and shows a failure for %s, never success", async (_name, makeWrite) => {
+    const write = makeWrite();
+    Object.defineProperty(navigator, "clipboard", {
+      value: write ? { writeText: write } : undefined,
+      configurable: true,
+      writable: true,
+    });
+    const { button } = renderButton();
+    await click(button);
+    const region = screen.getByRole("status");
+    expect(region).toHaveTextContent("Copy failed");
+    expect(region.className).not.toContain("sr-only");
+    expect(glyphClass(button)).not.toContain("text-success");
+    expect(button).toHaveAccessibleName("Copy to clipboard");
+  });
+
+  it("shows no success while the write is still pending", async () => {
+    let resolve!: () => void;
+    writeText.mockReturnValue(new Promise<void>((r) => (resolve = r)));
+    const { button } = renderButton();
+    await click(button);
+    expect(screen.getByRole("status")).toHaveTextContent("");
+    expect(glyphClass(button)).not.toContain("text-success");
+    await act(async () => resolve());
+    expect(screen.getByRole("status")).toHaveTextContent("Copied to clipboard");
   });
 });
 
