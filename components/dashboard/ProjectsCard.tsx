@@ -246,7 +246,7 @@ export function ProjectsCard({ githubPatConnected = false }: ProjectsCardProps) 
     // Only take the focus back when it was lost (a closed dialog leaves it on the body).
     // A user who moved on during a long check keeps the focus where it is.
     const active = document.activeElement;
-    if (!active || active === document.body || active === syncButtonRef.current) {
+    if (!active || active === document.body) {
       syncButtonRef.current?.focus();
     }
   }, [syncFocusTick]);

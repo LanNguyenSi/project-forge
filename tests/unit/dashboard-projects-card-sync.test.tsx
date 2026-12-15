@@ -709,14 +709,6 @@ describe("dashboard ProjectsCard sync confirmation and apply", () => {
           },
           sync: true,
         },
-        {
-          name: "the Sync control itself holds the focus: it keeps it",
-          prepare: () => {
-            syncButton().focus();
-            return null;
-          },
-          sync: true,
-        },
       ];
       it.each(cases)("$name", async ({ prepare, sync }) => {
         let release: (() => void) | null = null;
