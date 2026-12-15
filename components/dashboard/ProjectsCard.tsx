@@ -219,7 +219,8 @@ export function ProjectsCard({ githubPatConnected = false }: ProjectsCardProps) 
   const syncButtonRef = useRef<HTMLButtonElement | null>(null);
   // Bumped whenever the sync flow ends (dialog closed, or a check that opened none). The
   // Sync control is disabled while a check runs, so the dialog has no opener to return
-  // focus to; the effect below moves focus to the control once it is enabled again.
+  // focus to; the effect below moves focus to the control once it is enabled again,
+  // unless the user has put it on another element meanwhile.
   const [syncFocusTick, setSyncFocusTick] = useState(0);
   const syncTitleId = useId();
   // Set after a successful removal: the entry whose Remove control gets focus once
@@ -241,7 +242,13 @@ export function ProjectsCard({ githubPatConnected = false }: ProjectsCardProps) 
   }, [reload]);
 
   useEffect(() => {
-    if (syncFocusTick > 0) syncButtonRef.current?.focus();
+    if (syncFocusTick === 0) return;
+    // Only take the focus back when it was lost (a closed dialog leaves it on the body).
+    // A user who moved on during a long check keeps the focus where it is.
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      syncButtonRef.current?.focus();
+    }
   }, [syncFocusTick]);
 
   // Stable identity: DialogShell re-runs its focus handling when onClose changes.
