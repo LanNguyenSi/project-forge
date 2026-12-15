@@ -688,5 +688,61 @@ describe("dashboard ProjectsCard sync confirmation and apply", () => {
       await waitFor(expectSyncFocused);
       expect(screen.queryByRole("dialog")).toBeNull();
     });
+
+    describe("a check that opens no dialog and answers after the user moved on", () => {
+      const emptyAnswer = { ok: true, notFound: [], linkChanges: [], unchecked: [] };
+      const cases: Array<{ name: string; prepare: () => HTMLElement | null; sync: boolean }> = [
+        {
+          name: "another element holds the focus: it keeps it",
+          prepare: () => {
+            const other = screen.getByRole("link", { name: "gone-one" });
+            other.focus();
+            return other;
+          },
+          sync: false,
+        },
+        {
+          name: "focus lost to the body: the Sync control gets it",
+          prepare: () => {
+            (document.activeElement as HTMLElement | null)?.blur();
+            return null;
+          },
+          sync: true,
+        },
+        {
+          name: "the Sync control itself holds the focus: it keeps it",
+          prepare: () => {
+            syncButton().focus();
+            return null;
+          },
+          sync: true,
+        },
+      ];
+      it.each(cases)("$name", async ({ prepare, sync }) => {
+        let release: (() => void) | null = null;
+        fetchMock.mockImplementation(async (_url: string, init?: { method?: string }) => {
+          if (methodOf(init) === "POST") {
+            await new Promise<void>((res) => {
+              release = res;
+            });
+            return { ok: true, status: 200, json: async () => emptyAnswer };
+          }
+          return { ok: true, status: 200, json: async () => firstList };
+        });
+        render(<ProjectsCard githubPatConnected={true} />);
+        await screen.findByRole("link", { name: "gone-one" });
+        const control = syncButton();
+        control.focus();
+        fireEvent.click(control);
+        await waitFor(() => expect(release).not.toBeNull());
+        const kept = prepare();
+        await act(async () => {
+          (release as unknown as () => void)();
+        });
+        await waitFor(() => expect(syncButton().hasAttribute("disabled")).toBe(false));
+        if (kept) expect(document.activeElement).toBe(kept);
+        if (sync) expect(document.activeElement).toBe(syncButton());
+      });
+    });
   });
 });
