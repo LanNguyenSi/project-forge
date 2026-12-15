@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { summarizePublishError } from "@/lib/publish-error";
+import { expectRatioLinear, repeated } from "./linear-timing";
 
 /**
  * summarizePublishError maps known publish failures to fixed sentences and
@@ -76,11 +77,21 @@ describe("known case: missing workflow scope", () => {
     expect(summarizePublishError(stderr)).toMatch(GENERIC);
   });
 
-  it("stays fast on a long run of the workflow phrase opener", () => {
-    const evil = "refusing to allow a ".repeat(Math.ceil((200 * 1024) / 20));
-    const t0 = performance.now();
-    summarizePublishError(evil);
-    expect(performance.now() - t0).toBeLessThan(200);
+  it("scales linearly on 2 MB of the workflow phrase opener", () => {
+    // The bounded subject window `[^\n]{0,40}?` of the workflow pattern is
+    // pinned by scaling (helper linear-timing.ts), not by a time ceiling.
+    // The openers are spaced by 1.7 KB of inert filler (no newline, none of
+    // the tail the other patterns key on): packed, an unbounded `[^\n]*?`
+    // window would scan to the end of the text from every ~20-byte anchor
+    // and take minutes per pass; spaced, it still grows quadratically and
+    // fails the ratio within seconds. Nothing here matches, so the input
+    // comes back as the generic sentence.
+    const unit = "refusing to allow a " + "work log line ok ".repeat(100);
+    const small = repeated(unit, 200 * 1024);
+    const large = repeated(unit, 2000 * 1024);
+    expect(large.length).toBeGreaterThanOrEqual(2000 * 1024);
+    expect(summarizePublishError(large)).toMatch(GENERIC);
+    expectRatioLinear(summarizePublishError, small, large);
   });
 
   it("keeps the remote URL out of the sentence but in the log", () => {

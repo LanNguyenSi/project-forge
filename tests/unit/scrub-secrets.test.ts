@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { scrubSecrets } from "@/lib/scrub-secrets";
+import { expectRatioLinear, repeated } from "./linear-timing";
 
 /**
  * Log-side credential masking (lib/scrub-secrets); the client-facing side is
- * pinned in summarize-publish-error.test.ts. Also a time budget for the
+ * pinned in summarize-publish-error.test.ts. Also a linearity budget for the
  * x-access-token pattern: an unbounded `[^@]+` class backtracks quadratically
  * when the text repeats the `x-access-token:` prefix without a closing `@`,
- * so the class stays bounded (`[^@\s/]`).
+ * so the class stays bounded (`[^@\s/]`); and an unbounded run of the bounded
+ * class is only stopped early by the length cap when the repeats carry no
+ * separator at all. Both are pinned by scaling (helper linear-timing.ts),
+ * not by absolute time ceilings.
  */
 describe("scrubSecrets", () => {
   it("masks the x-access-token userinfo form and keeps the rest of the URL", () => {
@@ -32,30 +36,35 @@ describe("scrubSecrets", () => {
     expect(scrubSecrets("x-access-token:")).toBe("x-access-token:");
   });
 
-  it("handles 200 KB of repeated x-access-token line prefixes in under 200 ms", () => {
+  it("scales linearly on 2 MB of x-access-token line prefixes separated by newlines", () => {
     // Realistic adversarial stderr: many log lines each ending in the
     // credential prefix with no closing "@" (newline-separated). An
     // unbounded [^@]+ class then backtracks across every following line
     // from every anchor position (quadratic); the capped run excludes the
-    // separator and fails each anchor in one step (linear).
-    const evil = "x-access-token:\n".repeat(Math.ceil((200 * 1024) / 16));
-    expect(evil.length).toBeGreaterThanOrEqual(200 * 1024);
-    const t0 = performance.now();
-    const out = scrubSecrets(evil);
-    const elapsedMs = performance.now() - t0;
-    expect(out).toBe(evil);
-    expect(elapsedMs).toBeLessThan(200);
+    // separator and fails each anchor in one step (linear). Anchors are
+    // spaced by ~7 KB of inert filler rather than packed: packed, an
+    // unbounded class would scan to the end of the text from every
+    // anchor and take minutes per pass; spaced, it still grows
+    // quadratically and fails the ratio within seconds.
+    const unit = "x-access-token:\n" + "x".repeat(7000);
+    const small = repeated(unit, 200 * 1024);
+    const large = repeated(unit, 2000 * 1024);
+    expect(large.length).toBeGreaterThanOrEqual(2000 * 1024);
+    expect(scrubSecrets(large)).toBe(large);
+    expectRatioLinear(scrubSecrets, small, large);
   });
 
-  it("handles 200 KB of x-access-token prefixes with no separator in under 200 ms", () => {
+  it("scales linearly on packed x-access-token prefixes with no separator", () => {
     // Without whitespace or "/" between the repeats only the length cap
-    // keeps the scan linear.
-    const evil = "x-access-token:".repeat(Math.ceil((200 * 1024) / 15));
-    const t0 = performance.now();
-    const out = scrubSecrets(evil);
-    const elapsedMs = performance.now() - t0;
-    expect(out).toBe(evil);
-    expect(elapsedMs).toBeLessThan(200);
+    // keeps the scan linear. Packed is the point here, so the sizes stay
+    // small: a capless pattern at this size takes seconds per pass, which
+    // bounds the mutant run instead of hanging the suite.
+    const unit = "x-access-token:";
+    const small = repeated(unit, 20 * 1024);
+    const large = repeated(unit, 200 * 1024);
+    expect(large.length).toBeGreaterThanOrEqual(200 * 1024);
+    expect(scrubSecrets(large)).toBe(large);
+    expectRatioLinear(scrubSecrets, small, large);
   });
 
   it("masks a scheme-less x-access-token credential of 200 characters", () => {
