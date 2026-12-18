@@ -34,9 +34,40 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid or revoked API token" }, { status: 401 });
   }
 
-  // Check the quota and take a slot in one atomic step, before the slow
-  // GitHub create + push. Every exit that does not publish releases the slot
-  // in the finally below, so a failed attempt does not count.
+  // Read and parse the bounded body before the quota slot is taken, so a
+  // reservation only ever spans the work the named timeouts in lib/db.ts
+  // bound, never the request body read. Today the middleware already buffers
+  // every /api/v1 body before this route runs (next.config.mjs), so a client
+  // that drips its body cannot hold a slot either way; this order keeps that
+  // true without relying on the middleware matcher. The same order means an
+  // oversized or malformed body answers before the quota is consulted. The
+  // byte cap and the reader are unchanged. Only the raw parse runs here; the
+  // sessionId is read off the parsed value below the reservation, so a body
+  // that parses to null still answers what it does today (429 over quota, the
+  // route's 500 with the slot released otherwise).
+  let parsedBody: unknown;
+  try {
+    parsedBody = await readJsonBody(req, DEFAULT_MAX_BODY_BYTES);
+  } catch (error: unknown) {
+    if (error instanceof BodyTooLargeError) {
+      return NextResponse.json<ErrorResponse>(
+        { ok: false, error: "Request body too large" },
+        { status: 413 },
+      );
+    }
+    // Invalid JSON keeps the route's existing 500, with no reservation taken.
+    const raw = error instanceof Error ? error.message : String(error);
+    const summary = summarizePublishError(raw);
+    return NextResponse.json<ErrorResponse>(
+      { ok: false, error: `Publish failed: ${summary}`, details: summary },
+      { status: 500 },
+    );
+  }
+
+  // Check the quota and take a slot in one atomic step, only now that the
+  // body is fully read and parsed, before the slow GitHub create + push.
+  // Every exit that does not publish releases the slot in the finally below,
+  // so a failed attempt does not count.
   const reservation = await reserveUsage(tokenRecord.userId, tokenRecord.id);
   if (!reservation.allowed) {
     return NextResponse.json(
@@ -48,7 +79,7 @@ export async function POST(req: NextRequest) {
 
   let tempDir = "";
   try {
-    const { sessionId } = (await readJsonBody(req, DEFAULT_MAX_BODY_BYTES)) as { sessionId?: string };
+    const { sessionId } = parsedBody as { sessionId?: string };
 
     if (!sessionId || !SESSION_UUID_RE.test(sessionId)) {
       return NextResponse.json({ ok: false, error: "Missing or invalid sessionId" }, { status: 400 });
@@ -125,12 +156,6 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error: unknown) {
-    if (error instanceof BodyTooLargeError) {
-      return NextResponse.json<ErrorResponse>(
-        { ok: false, error: "Request body too large" },
-        { status: 413 },
-      );
-    }
     const raw = error instanceof Error ? error.message : String(error);
     // Client-facing body carries only a known reason sentence or the generic
     // sentence with a reference id. summarizePublishError scrubs PATs with
