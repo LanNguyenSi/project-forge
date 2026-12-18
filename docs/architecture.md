@@ -164,7 +164,12 @@ one-shot variant that does generate plus publish in a single call without a
 preview step.
 
 The sequence below shows the v1 session lifecycle, including the order of the
-quota, session and publish-lock checks behind the 429, 404 and 409 responses.
+checks on the publish route: the bounded request body is read and parsed first
+(a too-large or cut-off body answers 413, an invalid body the route's 500), and
+only then the quota, session and publish-lock checks behind the 429, 404 and
+409 responses run. A quota reservation therefore never spans the body read. The
+middleware already buffers every `/api/v1` body before the route runs, so this
+order is a second line, not the only one.
 
 ```mermaid
 sequenceDiagram
@@ -191,6 +196,7 @@ sequenceDiagram
   A->>T: owner and 1h TTL check (404, expired dir removed)
   A-->>C: ok, sessionId, preview
   C->>A: POST /api/v1/publish with sessionId
+  A->>A: read + parse the bounded body first (413 too large, 500 invalid JSON)
   A->>D: reserveUsage (429 at 10 in 24h)
   A->>T: owner and TTL check (404, expired dir removed)
   A->>T: create .forge-published (409 if present)

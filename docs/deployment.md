@@ -346,9 +346,9 @@ the attempts, the pause a `Retry-After` / `retry-after-ms` header asks for
 before a retry and the reading of the response body, so a provider that answers
 late, asks for a long retry pause or stalls after the headers cannot stretch
 the route past its share of the sum. What the sum still does not count: the
-route's own request body read, the Prisma and file system calls along the way,
-and the close grace each `runCommand` waits for the child's streams
-(`lib/db.ts`). A request still running when the grace period ends is killed
+request body read, which ends before the publish slot is taken, the Prisma and
+file system calls along the way, and the close grace each `runCommand` waits
+for the child's streams (`lib/db.ts`). A request still running when the grace period ends is killed
 (SIGKILL): the drain goes no further than this.
 
 The window between the two containers gets no answers: the draining container

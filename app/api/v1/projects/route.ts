@@ -139,9 +139,44 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: "Invalid or revoked API token" }, { status: 401 });
   }
 
-  // Check the quota and take a slot in one atomic step, before the slow
-  // generate + push. Every exit that does not publish releases the slot in
-  // the finally below, so a failed attempt does not count.
+  // Read and parse the bounded body before the quota slot is taken, so a
+  // reservation only ever spans the work the named timeouts in lib/db.ts
+  // bound, never the request body read. Today the middleware already buffers
+  // every /api/v1 body before this route runs (next.config.mjs), so a client
+  // that drips its body cannot hold a slot either way; this order keeps that
+  // true without relying on the middleware matcher. The same order means an
+  // oversized or malformed body answers before the quota is consulted. The
+  // byte caps, the clone limit and the reader are unchanged.
+  let input: ProjectRequest;
+  try {
+    // One-shot create carries the same project shape as the generate
+    // routes, so it reads under GENERATE_MAX_BODY_BYTES, not the 64 KiB
+    // default meant for the small token/PAT-shaped bodies.
+    input = (await readJsonBody(req, GENERATE_MAX_BODY_BYTES, {
+      cloneLimitBytes: MIDDLEWARE_BODY_CLONE_LIMIT_BYTES,
+    })) as ProjectRequest;
+  } catch (error: unknown) {
+    if (error instanceof BodyTooLargeError) {
+      return NextResponse.json(
+        { ok: false, error: "Request body too large" },
+        { status: 413 }
+      );
+    }
+    // Invalid JSON keeps the route's existing 500, with no reservation taken.
+    return NextResponse.json(
+      {
+        ok: false,
+        error: "Project generation failed",
+        details: internalErrorDetails("Project generation failed", error),
+      },
+      { status: 500 }
+    );
+  }
+
+  // Check the quota and take a slot in one atomic step, only now that the
+  // body is fully read and parsed, before the slow generate + push. Every
+  // exit that does not publish releases the slot in the finally below, so a
+  // failed attempt does not count.
   const reservation = await reserveUsage(tokenRecord.userId, tokenRecord.id);
 
   if (!reservation.allowed) {
@@ -159,13 +194,6 @@ export async function POST(req: NextRequest) {
   let sessionId: string | null = null;
 
   try {
-    // One-shot create carries the same project shape as the generate
-    // routes, so it reads under GENERATE_MAX_BODY_BYTES, not the 64 KiB
-    // default meant for the small token/PAT-shaped bodies.
-    const input: ProjectRequest = (await readJsonBody(req, GENERATE_MAX_BODY_BYTES, {
-      cloneLimitBytes: MIDDLEWARE_BODY_CLONE_LIMIT_BYTES,
-    })) as ProjectRequest;
-
     if (!input.projectName || !input.summary) {
       return NextResponse.json(
         { ok: false, error: "Missing required fields: projectName, summary" },
@@ -260,13 +288,6 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error: unknown) {
-    if (error instanceof BodyTooLargeError) {
-      return NextResponse.json(
-        { ok: false, error: "Request body too large" },
-        { status: 413 }
-      );
-    }
-
     if (sessionId) {
       const tempDir = path.join(TEMP_ROOT, sessionId);
       await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});

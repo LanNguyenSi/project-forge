@@ -13,15 +13,16 @@ if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 // Rate limit: max 10 projects per user in any rolling 24-hour window
 export const RATE_LIMIT_PER_DAY = 10;
 
-// A reservation (UsageLog row with repoUrl NULL) is written when a publish
-// request starts and filled in when the repo was pushed. A reservation counts
-// against the quota for as long as a publish request may run: every outbound
-// call between reserveUsage() and confirmUsage()/releaseUsage() on both
-// publishing routes is bounded by the named constants below, so a request
-// always ends (and releases) before its reservation goes stale. A reservation
-// older than RESERVATION_TTL_MS belongs to a request that died without
-// releasing it (process crash, restart) and stops counting, so a crash cannot
-// burn quota for the whole 24 hours.
+// A reservation (UsageLog row with repoUrl NULL) is written once the body of
+// a publish request has been read and filled in when the repo was pushed. A
+// reservation counts against the quota for as long as a publish request may
+// run: every outbound call between reserveUsage() and
+// confirmUsage()/releaseUsage() on both publishing routes is bounded by the
+// named constants below, so a request always ends (and releases) before its
+// reservation goes stale. A reservation older than RESERVATION_TTL_MS
+// belongs to a request that died without releasing it (process crash,
+// restart) and stops counting, so a crash cannot burn quota for the whole 24
+// hours.
 export const RESERVATION_TTL_MS = 15 * 60 * 1000;
 
 // Worst case of the slowest publishing route (POST /api/v1/projects), from
@@ -46,10 +47,9 @@ export const RESERVATION_TTL_MS = 15 * 60 * 1000;
 // AI_CALLS_ON_SLOWEST_ROUTE (the margin alone would not notice a count that
 // is too low).
 //
-// What the sum does not count: the request body read, which happens after
-// reserveUsage() and is bounded by the byte caps in lib/limits.ts and the Node
-// server's request timeout rather than by a project timer, and the Prisma and
-// file system calls along the way. The AI term is the whole call now:
+// What the sum does not count: the Prisma and file system calls along the way.
+// The request body read is outside the window: both publishing routes read the
+// body before reserveUsage(). The AI term is the whole call now:
 // lib/ai-provider.ts races every generateStructuredJson() against one deadline
 // of AI_REQUEST_TIMEOUT_MS * (1 + AI_MAX_RETRIES), and that covers the SDK's
 // retry wait (including a `Retry-After` / `retry-after-ms` header it is asked

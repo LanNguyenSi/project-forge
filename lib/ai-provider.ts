@@ -76,8 +76,8 @@ const REASONING_TOKEN_HEADROOM = 1024;
 // any other AI timeout. What the deadline does not reach: the SDK's own sleep
 // runs on to its end after the abort (the attempt after it then fails on the
 // aborted signal, and the race has already settled, so that rejection is
-// handled rather than unhandled), and outside this file the request body read,
-// Prisma and the close grace stay uncounted, see lib/db.ts.
+// handled rather than unhandled), and outside this file Prisma and the close
+// grace stay uncounted, see lib/db.ts.
 export const AI_REQUEST_TIMEOUT_MS = 45_000;
 export const AI_MAX_RETRIES = 1;
 

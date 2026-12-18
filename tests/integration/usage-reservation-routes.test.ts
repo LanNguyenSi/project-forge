@@ -45,6 +45,7 @@ import { runPlanforgeViaHttp } from "@/lib/planforge-client";
 import { POST as publishPOST } from "@/app/api/v1/publish/route";
 import { POST as projectsPOST, GET as projectsGET } from "@/app/api/v1/projects/route";
 import { encryptGithubPat } from "@/lib/github-pat";
+import { DEFAULT_MAX_BODY_BYTES, GENERATE_MAX_BODY_BYTES } from "@/lib/limits";
 
 const mValidate = vi.mocked(validateApiToken);
 const mReserve = vi.mocked(reserveUsage);
@@ -483,4 +484,150 @@ describe("publishing with an encrypted githubPat", () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
   }
+});
+
+/**
+ * The order the two publishing routes answer in: read and parse the bounded
+ * body BEFORE the quota reservation, and leave field validation behind it. A
+ * reservation must not span the body read, and a caller over the quota gets
+ * the body error (413, or the route's own 500 for invalid JSON) before the
+ * 429. With a readable body, valid or missing fields, an over-quota caller
+ * still gets the same 429. One row of the table per case, over both routes.
+ */
+describe.each([
+  {
+    label: "POST /api/v1/publish",
+    handler: publishPOST,
+    validBody: JSON.stringify({ sessionId: SESSION_ID }),
+    missingFieldsBody: JSON.stringify({}),
+    oversizedBody: JSON.stringify({ sessionId: "s".repeat(DEFAULT_MAX_BODY_BYTES * 2) }),
+    serverError: /publish failed/i,
+    malformedAnswer: {
+      ok: false,
+      error: expect.stringMatching(/^Publish failed: An internal error occurred\. Reference: [0-9a-f]{8}$/),
+      details: expect.stringMatching(/^An internal error occurred\. Reference: [0-9a-f]{8}$/),
+    },
+  },
+  {
+    label: "POST /api/v1/projects",
+    handler: projectsPOST,
+    validBody: JSON.stringify({ projectName: "demo", summary: "s" }),
+    missingFieldsBody: JSON.stringify({ projectName: "demo" }),
+    oversizedBody: JSON.stringify({
+      projectName: "p",
+      summary: "s".repeat(GENERATE_MAX_BODY_BYTES * 2),
+    }),
+    serverError: /project generation failed/i,
+    malformedAnswer: {
+      ok: false,
+      error: "Project generation failed",
+      details: expect.stringMatching(/^An internal error occurred\. Reference: [0-9a-f]{8}$/),
+    },
+  },
+])("$label: the request body is read before the quota reservation", (cfg) => {
+  function rawReq(body: string): NextRequest {
+    return new NextRequest("http://test/api/v1/x", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": "pf_test" },
+      body,
+    });
+  }
+
+  it("takes no reservation while the body is still streaming", async () => {
+    // A real streaming body delivered in two chunks: the second read blocks
+    // until the test opens the gate, so no sleep is needed to observe that the
+    // route is parked mid-read with no slot taken.
+    const bytes = new TextEncoder().encode(cfg.validBody);
+    const mid = Math.floor(bytes.byteLength / 2);
+    let reachedSecondRead!: () => void;
+    const secondReadReached = new Promise<void>((resolve) => {
+      reachedSecondRead = resolve;
+    });
+    let deliverRest!: () => void;
+    const restGate = new Promise<void>((resolve) => {
+      deliverRest = resolve;
+    });
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        pulls += 1;
+        if (pulls === 1) {
+          controller.enqueue(bytes.slice(0, mid));
+          return;
+        }
+        reachedSecondRead();
+        await restGate;
+        controller.enqueue(bytes.slice(mid));
+        controller.close();
+      },
+    });
+    const req = new NextRequest("http://test/api/v1/x", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": "pf_test" },
+      body: stream,
+      duplex: "half",
+    } as ConstructorParameters<typeof NextRequest>[1]);
+
+    mReserve.mockResolvedValue({ allowed: false, used: 10 });
+    const resPromise = cfg.handler(req);
+    await secondReadReached;
+    // Body still open: the route is blocked reading it, so no slot is taken.
+    expect(mReserve).not.toHaveBeenCalled();
+    deliverRest();
+    const res = await resPromise;
+    // The body finished streaming, so the quota is now consulted and refuses.
+    expect(res.status).toBe(429);
+    expect(mReserve).toHaveBeenCalledTimes(1);
+    expect(mRelease).not.toHaveBeenCalled();
+  });
+
+  it("answers 413 for an oversized body and reserves nothing", async () => {
+    const res = await cfg.handler(rawReq(cfg.oversizedBody));
+    expect(res.status).toBe(413);
+    expect((await res.json()).error).toMatch(/too large/i);
+    expect(mReserve).not.toHaveBeenCalled();
+    expect(mRelease).not.toHaveBeenCalled();
+  });
+
+  it("answers the route's own 500 for a malformed body, over quota too, and reserves nothing", async () => {
+    mReserve.mockResolvedValue({ allowed: false, used: 10 });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await cfg.handler(rawReq("{oops"));
+    logged.mockRestore();
+    expect(res.status).toBe(500);
+    // The whole answer: a fixed sentence with a reference id, no parser text.
+    expect(await res.json()).toEqual(cfg.malformedAnswer);
+    expect(mReserve).not.toHaveBeenCalled();
+    expect(mRelease).not.toHaveBeenCalled();
+  });
+
+  it("over quota with a readable body that misses fields still answers 429", async () => {
+    mReserve.mockResolvedValue({ allowed: false, used: 10 });
+    const res = await cfg.handler(rawReq(cfg.missingFieldsBody));
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toMatch(/rate limit/i);
+    expect(mReserve).toHaveBeenCalledTimes(1);
+    expect(mRelease).not.toHaveBeenCalled();
+  });
+
+  it("over quota with a JSON null body answers 429 (field access stays behind the reservation)", async () => {
+    // "null" is valid JSON and only fails once a field is read off it. That
+    // read must stay after the reservation, so an over-quota caller still gets
+    // the quota 429 rather than the route's 500.
+    mReserve.mockResolvedValue({ allowed: false, used: 10 });
+    const res = await cfg.handler(rawReq("null"));
+    expect(res.status).toBe(429);
+    expect((await res.json()).error).toMatch(/rate limit/i);
+    expect(mReserve).toHaveBeenCalledTimes(1);
+    expect(mRelease).not.toHaveBeenCalled();
+  });
+
+  it("a JSON null body with a free slot answers the route's own 500 and releases the slot once", async () => {
+    const res = await cfg.handler(rawReq("null"));
+    expect(res.status).toBe(500);
+    expect((await res.json()).error).toMatch(cfg.serverError);
+    expect(mReserve).toHaveBeenCalledTimes(1);
+    expect(mRelease).toHaveBeenCalledTimes(1);
+    expect(mRelease).toHaveBeenCalledWith("res-1");
+  });
 });
