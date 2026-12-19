@@ -92,7 +92,7 @@ project-forge/
 │   ├── github.ts                 # Minimal GitHub /user helper for the registration broker
 │   ├── dashboard-project-sync.ts # GitHub side of the dashboard project sync (token check, repo lookup, budgeted pool)
 │   ├── publish-error.ts          # User-facing summaries of publish failures
-│   ├── publish-git.ts            # Hardened git environment for the publish routes (no hooks, no fsmonitor)
+│   ├── publish-git.ts            # Shared publish push: hardened git environment (no hooks, no fsmonitor), token in the push's environment only
 │   ├── subprocess.ts             # Child-process runner with timeout
 │   ├── v1-shared.ts              # Public v1 session helpers (generate/preview/publish, 1h TTL)
 │   ├── limits.ts                 # Request-size caps shared by the API routes and the form

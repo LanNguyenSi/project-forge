@@ -2,9 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
+import * as http from "node:http";
+import * as https from "node:https";
+import { spawn } from "node:child_process";
+import type { AddressInfo } from "node:net";
 import { NextRequest } from "next/server";
 import { runCommand } from "@/lib/subprocess";
-import { publishGitEnv } from "@/lib/publish-git";
+import { publishGitEnv, publishInitialCommit } from "@/lib/publish-git";
 import { validateApiToken, reserveUsage, confirmUsage, releaseUsage, prisma } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { readGithubPat } from "@/lib/github-pat";
@@ -23,14 +27,20 @@ import { POST as legacyPOST } from "@/app/api/publish/route";
 const TOKEN = "ghp_HarnessTokenNeverOnDisk_0123";
 /** The plain clone URL of the fresh repo every publish here pushes to. */
 const CLONE_URL = "https://github.com/octo/demo.git";
-/** The authenticated push URL the shared helper builds for that clone URL. */
+/**
+ * The URL form the shared helper used to push to, with the token in it. Kept
+ * only for the harness's own negative controls: nothing publishes to it now.
+ */
 const AUTHED_URL = `https://x-access-token:${TOKEN}@github.com/octo/demo.git`;
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 
 /**
  * Harness state shared with the `@/lib/subprocess` mock below (via hoisting).
  * `hits` collects every `.git` file the wrapper found the token in, after any
- * git call; a publish that leaves the token on disk lands here.
+ * git call, and every git call that had the token in an argument or in an
+ * environment variable other than the push's own `PROJECT_FORGE_PUSH_TOKEN`
+ * (`argv:<subcommand>` and `env:<subcommand>:<name>`); a publish that leaves
+ * the token on disk or hands it to git another way lands here.
  */
 const harness = vi.hoisted(() => ({
   token: "ghp_HarnessTokenNeverOnDisk_0123",
@@ -85,6 +95,15 @@ vi.mock("@/lib/subprocess", async () => {
       args: string[],
       options: Parameters<typeof actual.runCommand>[2],
     ) => {
+      if (cmd === "git") {
+        if (args.some((a) => a.includes(harness.token))) harness.hits.push(`argv:${args[0]}`);
+        for (const [name, value] of Object.entries(options.env ?? {})) {
+          const own = args[0] === "push" && name === "PROJECT_FORGE_PUSH_TOKEN";
+          if (!own && typeof value === "string" && value.includes(harness.token)) {
+            harness.hits.push(`env:${args[0]}:${name}`);
+          }
+        }
+      }
       try {
         return await actual.runCommand(cmd, args, options);
       } catch (error) {
@@ -203,6 +222,120 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
+/**
+ * A loopback git server for the authentication cases: `git http-backend` behind
+ * a Node http(s) server on 127.0.0.1 that answers 401 unless the request
+ * carries the Basic credentials of `token` (user `x-access-token`). Without a
+ * `token` it answers 401 to everything. `seen` records every request with the
+ * `Authorization` header it carried. Never reaches beyond the loopback address.
+ */
+interface LoopbackServer {
+  url: string;
+  seen: { path: string; authorization?: string }[];
+  close(): Promise<void>;
+}
+
+async function startGitServer(opts: {
+  root: string;
+  token?: string;
+  tls?: { key: string; cert: string };
+}): Promise<LoopbackServer> {
+  const seen: LoopbackServer["seen"] = [];
+  const expected =
+    opts.token === undefined ? null : `Basic ${Buffer.from(`x-access-token:${opts.token}`).toString("base64")}`;
+  const handler: http.RequestListener = (req, res) => {
+    seen.push({ path: req.url ?? "", authorization: req.headers.authorization });
+    if (!expected || req.headers.authorization !== expected) {
+      req.resume();
+      res.writeHead(401, { "WWW-Authenticate": 'Basic realm="forge-test"' });
+      res.end("denied");
+      return;
+    }
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const url = new URL(req.url ?? "/", "http://loopback");
+      const cgiEnv: Record<string, string | undefined> = {
+        PATH: process.env.PATH,
+        HOME: opts.root,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_PROJECT_ROOT: opts.root,
+        GIT_HTTP_EXPORT_ALL: "1",
+        REQUEST_METHOD: req.method ?? "GET",
+        PATH_INFO: url.pathname,
+        QUERY_STRING: url.search.slice(1),
+        CONTENT_TYPE: req.headers["content-type"] ?? "",
+        CONTENT_LENGTH: String(body.length),
+        HTTP_CONTENT_ENCODING: req.headers["content-encoding"] ?? "",
+        REMOTE_USER: "x-access-token",
+        REMOTE_ADDR: "127.0.0.1",
+      };
+      const cgi = spawn("git", ["http-backend"], { env: cgiEnv as NodeJS.ProcessEnv, stdio: ["pipe", "pipe", "ignore"] });
+      const out: Buffer[] = [];
+      cgi.stdout.on("data", (c: Buffer) => out.push(c));
+      cgi.stdin.on("error", () => {});
+      cgi.stdin.end(body);
+      cgi.on("close", () => {
+        const raw = Buffer.concat(out);
+        const split = raw.indexOf("\r\n\r\n");
+        const head = raw.subarray(0, split < 0 ? 0 : split).toString("utf8").split("\r\n");
+        const headers: Record<string, string> = {};
+        let status = 200;
+        for (const line of head) {
+          const at = line.indexOf(":");
+          if (at < 0) continue;
+          const name = line.slice(0, at).trim();
+          const value = line.slice(at + 1).trim();
+          if (name.toLowerCase() === "status") status = parseInt(value, 10);
+          else headers[name] = value;
+        }
+        res.writeHead(status, headers);
+        res.end(split < 0 ? raw : raw.subarray(split + 4));
+      });
+    });
+  };
+  const server = opts.tls ? https.createServer(opts.tls, handler) : http.createServer(handler);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const port = (server.address() as AddressInfo).port;
+  return {
+    url: `${opts.tls ? "https" : "http"}://127.0.0.1:${port}`,
+    seen,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+
+/** A self-signed certificate for 127.0.0.1, made with the `openssl` command. */
+async function makeLoopbackCert(dir: string): Promise<{ key: string; cert: string; certPath: string }> {
+  const keyPath = path.join(dir, "loopback.key");
+  const certPath = path.join(dir, "loopback.crt");
+  await runCommand(
+    "openssl",
+    [
+      "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+      "-keyout", keyPath, "-out", certPath,
+      "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+    ],
+    { cwd: dir, timeoutMs: TIMEOUT, env: process.env },
+  );
+  return { key: await fs.readFile(keyPath, "utf8"), cert: await fs.readFile(certPath, "utf8"), certPath };
+}
+
+/** The credential helper a host may have configured: it records what it is given. */
+function storeHelperConfig(storeFile: string): string {
+  return `[credential]\n\thelper = store --file=${storeFile}\n`;
+}
+
+async function exists(file: string): Promise<boolean> {
+  return fs.access(file).then(() => true, () => false);
+}
+
+
 describe("publishGitEnv", () => {
   it("runs no hook and no fsmonitor command, and the commit and push still succeed", async () => {
     await publishSequence(isolated(publishGitEnv()), true);
@@ -281,13 +414,15 @@ describe("publishGitEnv", () => {
     expect(await fired()).toContain("outer-pre-commit");
   }, 60_000);
 
-  it("drops the variables that would point git at another repository, work tree or index", () => {
+  it("drops the variables that would point git at another repository, work tree or index, and an inherited push token variable", () => {
     const env = publishGitEnv({
       ...process.env,
       GIT_DIR: "/elsewhere/.git",
       GIT_WORK_TREE: "/elsewhere",
       GIT_INDEX_FILE: "/elsewhere/index",
+      PROJECT_FORGE_PUSH_TOKEN: "inherited",
     });
+    expect(env.PROJECT_FORGE_PUSH_TOKEN).toBeUndefined();
     expect(env.GIT_DIR).toBeUndefined();
     expect(env.GIT_WORK_TREE).toBeUndefined();
     expect(env.GIT_INDEX_FILE).toBeUndefined();
@@ -323,10 +458,10 @@ describe("the publish token never reaches a file under .git", () => {
     };
   }
 
-  /** Redirects the shared helper's push URL to `target` and points git at it. */
+  /** Redirects the plain clone URL the shared helper pushes to onto `target`. */
   async function redirectPushTo(target: string): Promise<void> {
     const config = path.join(scratch, "gitconfig");
-    await fs.writeFile(config, `[url "${target}"]\n\tinsteadOf = ${AUTHED_URL}\n`);
+    await fs.writeFile(config, `[url "${target}"]\n\tinsteadOf = ${CLONE_URL}\n`);
     process.env.GIT_CONFIG_GLOBAL = config;
   }
 
@@ -505,6 +640,114 @@ describe("the publish token never reaches a file under .git", () => {
     expect(harness.hits.some((h) => h.endsWith(path.join(".git", "config")))).toBe(true);
   }, 60_000);
 
+  // The wrapper also watches the arguments and the environment of every git
+  // call; each row hands the token to git the way a publish must not and shows
+  // the wrapper records it.
+  it.each([
+    {
+      name: "an argument",
+      args: ["remote", "add", "origin", AUTHED_URL],
+      env: {} as Record<string, string>,
+      hit: "argv:remote",
+    },
+    {
+      name: "an environment variable of a call that is not the push",
+      args: ["status"],
+      env: { PROJECT_FORGE_PUSH_TOKEN: TOKEN } as Record<string, string>,
+      hit: "env:status:PROJECT_FORGE_PUSH_TOKEN",
+    },
+    {
+      name: "a GIT_CONFIG_VALUE of the push",
+      args: ["push", "--dry-run", "/nowhere"],
+      env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "credential.helper", GIT_CONFIG_VALUE_0: `!echo ${TOKEN}` } as Record<string, string>,
+      hit: "env:push:GIT_CONFIG_VALUE_0",
+    },
+  ])("negative control: a token in $name is caught by the wrapper", async ({ args, env, hit }) => {
+    harness.hits = [];
+    const work2 = path.join(scratch, "leaky-env");
+    await fs.mkdir(work2, { recursive: true });
+    await runCommand("git", ["init", "-b", "main"], { cwd: work2, timeoutMs: TIMEOUT, env: isolated(process.env) });
+    harness.hits = [];
+    await runCommand("git", args, { cwd: work2, timeoutMs: TIMEOUT, env: isolated({ ...process.env, ...env }) }).catch(() => {});
+    expect(harness.hits).toContain(hit);
+  }, 60_000);
+
+  /**
+   * The push authenticates against a real git server on 127.0.0.1 over https
+   * with a certificate made at test time. The host has a `store` credential
+   * helper configured; the token must still reach only the server, as Basic
+   * credentials of user `x-access-token`, and never the helper's file. The clone
+   * URL comes from the stubbed GitHub answer, so each route drives its own push.
+   */
+  const rejectedAnswer: Record<string, RegExp> = {
+    "POST /api/v1/projects": /internal error/i,
+    "POST /api/v1/publish": /rejected the credentials/i,
+    "POST /api/publish (legacy)": /rejected the credentials/i,
+  };
+  for (const route of routes) {
+    for (const accepted of [true, false]) {
+      it(`${route.name}: over https the token ${accepted ? "authenticates the push" : "the server rejects fails it without a prompt"}, in no argument, file or host credential store`, async () => {
+        harness.hits = [];
+        await route.prepare();
+        const cert = await makeLoopbackCert(scratch);
+        const serverRoot = path.join(scratch, "served");
+        await fs.mkdir(serverRoot);
+        bare = path.join(serverRoot, "bare.git");
+        await runCommand("git", ["init", "--bare", "-b", "main", bare], { cwd: scratch, timeoutMs: TIMEOUT, env: isolated(process.env) });
+        await runCommand("git", ["config", "http.receivepack", "true"], { cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env) });
+        const server = await startGitServer({
+          root: serverRoot,
+          token: accepted ? TOKEN : "ghp_NotTheTokenOfTheUser",
+          tls: cert,
+        });
+        const store = path.join(scratch, "host-store");
+        const config = path.join(scratch, "host-gitconfig");
+        await fs.writeFile(config, storeHelperConfig(store));
+        vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+        vi.stubEnv("GIT_ALLOW_PROTOCOL", "https");
+        vi.stubEnv("GIT_SSL_CAINFO", cert.certPath);
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async () =>
+            new Response(
+              JSON.stringify({ html_url: "https://github.com/octo/demo", clone_url: `${server.url}/bare.git`, default_branch: "main" }),
+              { status: 201 },
+            ),
+          ),
+        );
+        try {
+          const res = await route.run();
+          const text = await res.text();
+          expect(harness.hits).toEqual([]);
+          expect(await exists(store)).toBe(false);
+          const authorized = server.seen.filter((r) => r.authorization !== undefined);
+          if (accepted) {
+            expect(res.status).toBe(200);
+            const head = await runCommand("git", ["rev-parse", "--verify", "refs/heads/main"], {
+              cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env),
+            });
+            expect(head.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
+            expect(authorized.length).toBeGreaterThan(0);
+          } else {
+            expect(res.status).toBe(500);
+            expect(text).toMatch(rejectedAnswer[route.name]);
+            expect(text).not.toContain(TOKEN);
+            // git's own message names the authentication failure and not the token.
+            expect(harness.pushErrors).toHaveLength(1);
+            expect(harness.pushErrors[0]).toMatch(/Authentication failed/);
+            expect(harness.pushErrors[0]).not.toContain(TOKEN);
+          }
+          // Whatever the server was offered is exactly the Basic form of the user's token.
+          for (const r of authorized) {
+            expect(r.authorization).toBe(`Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString("base64")}`);
+          }
+        } finally {
+          await server.close();
+        }
+      }, 60_000);
+    }
+  }
+
   beforeEach(async () => {
     harness.hits = [];
     harness.pushErrors = [];
@@ -527,6 +770,147 @@ describe("the publish token never reaches a file under .git", () => {
     }
     await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
   });
+});
+
+/**
+ * `publishInitialCommit` straight against loopback servers, for the cases a
+ * route cannot set up: a repository whose own config names a credential
+ * helper, a URL that git config redirects to another origin, and a clone URL
+ * that is not https. Real git, 127.0.0.1 only (`GIT_ALLOW_PROTOCOL`), the
+ * host's system config ignored.
+ */
+describe("publishInitialCommit offers the token only to the https origin of the clone URL", () => {
+  let scratch: string;
+  const servers: LoopbackServer[] = [];
+
+  async function project(): Promise<string> {
+    const dir = path.join(scratch, "project");
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, "README.md"), "hello\n");
+    return dir;
+  }
+
+  function publish(projectDir: string, cloneUrl: string): Promise<void> {
+    return publishInitialCommit({
+      projectDir,
+      cloneUrl,
+      token: TOKEN,
+      commitMessage: "feat: initial scaffold",
+      commandTimeoutMs: TIMEOUT,
+      pushTimeoutMs: TIMEOUT,
+    });
+  }
+
+  async function serve(opts: Parameters<typeof startGitServer>[0]): Promise<LoopbackServer> {
+    const server = await startGitServer(opts);
+    servers.push(server);
+    return server;
+  }
+
+  async function servedRepo(): Promise<{ root: string; bare: string }> {
+    const root = path.join(scratch, "served");
+    await fs.mkdir(root, { recursive: true });
+    const bare = path.join(root, "bare.git");
+    await runCommand("git", ["init", "--bare", "-b", "main", bare], { cwd: scratch, timeoutMs: TIMEOUT, env: isolated(process.env) });
+    await runCommand("git", ["config", "http.receivepack", "true"], { cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env) });
+    return { root, bare };
+  }
+
+  const basic = `Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString("base64")}`;
+
+  beforeEach(async () => {
+    harness.hits = [];
+    harness.pushErrors = [];
+    scratch = await fs.mkdtemp(path.join(os.tmpdir(), "pf-publish-origin-"));
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+    vi.stubEnv("HOME", scratch);
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    for (const server of servers.splice(0)) await server.close();
+    await fs.rm(scratch, { recursive: true, force: true }).catch(() => {});
+  });
+
+  it("a credential helper in the repository's own config is cleared for the push: the commit arrives, the helper gets nothing", async () => {
+    const cert = await makeLoopbackCert(scratch);
+    const { root, bare } = await servedRepo();
+    const server = await serve({ root, token: TOKEN, tls: cert });
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "https");
+    vi.stubEnv("GIT_SSL_CAINFO", cert.certPath);
+    const dir = await project();
+    const store = path.join(scratch, "repo-store");
+    await fs.mkdir(path.join(dir, ".git"), { recursive: true });
+    await fs.writeFile(path.join(dir, ".git", "config"), `[core]\n\trepositoryformatversion = 0\n${storeHelperConfig(store)}`);
+
+    await publish(dir, `${server.url}/bare.git`);
+
+    const head = await runCommand("git", ["rev-parse", "--verify", "refs/heads/main"], { cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env) });
+    expect(head.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
+    expect(await exists(store)).toBe(false);
+    expect(harness.hits).toEqual([]);
+    expect(server.seen.filter((r) => r.authorization !== undefined).every((r) => r.authorization === basic)).toBe(true);
+  }, 60_000);
+
+  it("git config that rewrites the URL to another origin: that server gets no Authorization header and the push fails", async () => {
+    const cert = await makeLoopbackCert(scratch);
+    const { root } = await servedRepo();
+    const named = await serve({ root, token: TOKEN, tls: cert });
+    const other = await serve({ root, tls: cert });
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "https");
+    vi.stubEnv("GIT_SSL_CAINFO", cert.certPath);
+    const config = path.join(scratch, "rewrite-gitconfig");
+    await fs.writeFile(config, `[url "${other.url}/"]\n\tinsteadOf = ${named.url}/\n`);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", config);
+    const dir = await project();
+
+    await expect(publish(dir, `${named.url}/bare.git`)).rejects.toThrow();
+
+    expect(other.seen.length).toBeGreaterThan(0);
+    expect(other.seen.every((r) => r.authorization === undefined)).toBe(true);
+    expect(named.seen).toEqual([]);
+    expect(harness.pushErrors).toHaveLength(1);
+    expect(harness.pushErrors[0]).not.toContain(TOKEN);
+    expect(harness.hits).toEqual([]);
+  }, 60_000);
+
+  it("an http:// clone URL gets no token: the server sees no Authorization header and the push fails", async () => {
+    const { root } = await servedRepo();
+    const server = await serve({ root, token: TOKEN });
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "http");
+    const dir = await project();
+
+    await expect(publish(dir, `${server.url}/bare.git`)).rejects.toThrow();
+
+    expect(server.seen.length).toBeGreaterThan(0);
+    expect(server.seen.every((r) => r.authorization === undefined)).toBe(true);
+    expect(harness.hits).toEqual([]);
+  }, 60_000);
+
+  it("an inherited GIT_CONFIG_COUNT with a credential helper of its own adds no helper to the push", async () => {
+    const cert = await makeLoopbackCert(scratch);
+    const { root, bare } = await servedRepo();
+    const server = await serve({ root, token: TOKEN, tls: cert });
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "https");
+    vi.stubEnv("GIT_SSL_CAINFO", cert.certPath);
+    const sink = path.join(scratch, "inherited-helper-sink");
+    const helper = `!f() { cat >> ${sink}; }; f`;
+    vi.stubEnv("GIT_CONFIG_COUNT", "6");
+    for (let i = 0; i < 6; i++) {
+      vi.stubEnv(`GIT_CONFIG_KEY_${i}`, "credential.helper");
+      vi.stubEnv(`GIT_CONFIG_VALUE_${i}`, helper);
+    }
+    vi.stubEnv("GIT_CONFIG_PARAMETERS", `'credential.helper'='${helper}'`);
+    const dir = await project();
+
+    await publish(dir, `${server.url}/bare.git`);
+    vi.unstubAllEnvs();
+
+    const head = await runCommand("git", ["rev-parse", "--verify", "refs/heads/main"], { cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env) });
+    expect(head.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
+    expect(await exists(sink)).toBe(false);
+  }, 60_000);
 });
 
 const SESSION_ID = "9b000000-0000-4000-8000-000000000001";
