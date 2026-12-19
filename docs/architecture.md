@@ -343,8 +343,10 @@ token are read from env only.
 
 The GitHub token reaches `git push` through `publishInitialCommit()` in
 `lib/publish-git.ts` and nowhere else, and not through an argument: the push
-goes to the plain clone URL, and the token is in the environment of that one
-process only (`PROJECT_FORGE_PUSH_TOKEN`, not in the environment of `init`,
+goes to the clone URL with the user name `x-access-token` and no password (the
+user name keeps a host `url.<base>.insteadOf` for the plain origin prefix from
+rewriting the push to ssh or to another origin or user), and the token is in
+the environment of that one process only (`PROJECT_FORGE_PUSH_TOKEN`, not in the environment of `init`,
 `config`, `add` or `commit`). Two extra `GIT_CONFIG_*` pairs for the push first
 clear every configured credential helper (host, user and repository config, so
 a host `store` helper is never handed the token) and then add an inline helper
@@ -354,7 +356,12 @@ to, gets no `Authorization` header, and a clone URL that is not `https` gets no
 token. The token is therefore not in the process list, in `.git/config` or any
 other file under `.git`, or in a credential store. It is still readable from
 the environment of the push process and its children by the same user and
-root.
+root, and git children can outlive a push that hits its timeout, so the token
+can stay in their environment until they end. A rewrite the host defines for
+exactly the push URL with the user name is still followed. A `~/.netrc` entry
+for the clone host is tried first (its login is never sent, its password may be
+offered under `x-access-token`), and a server that accepts it runs the push as
+that identity.
 
 ### 8. Authentication surfaces
 

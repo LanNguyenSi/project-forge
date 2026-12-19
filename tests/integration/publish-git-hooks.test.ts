@@ -27,6 +27,8 @@ import { POST as legacyPOST } from "@/app/api/publish/route";
 const TOKEN = "ghp_HarnessTokenNeverOnDisk_0123";
 /** The plain clone URL of the fresh repo every publish here pushes to. */
 const CLONE_URL = "https://github.com/octo/demo.git";
+/** The URL the shared helper pushes to: the clone URL with the user name and no password. */
+const PUSH_URL = "https://x-access-token@github.com/octo/demo.git";
 /**
  * The URL form the shared helper used to push to, with the token in it. Kept
  * only for the harness's own negative controls: nothing publishes to it now.
@@ -40,12 +42,15 @@ const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
  * git call, and every git call that had the token in an argument or in an
  * environment variable other than the push's own `PROJECT_FORGE_PUSH_TOKEN`
  * (`argv:<subcommand>` and `env:<subcommand>:<name>`); a publish that leaves
- * the token on disk or hands it to git another way lands here.
+ * the token on disk or hands it to git another way lands here. `pushTokenEnv`
+ * lists the names of the environment variables that held the token for each
+ * push, so a test can tell a push that got the token from one that got none.
  */
 const harness = vi.hoisted(() => ({
   token: "ghp_HarnessTokenNeverOnDisk_0123",
   hits: [] as string[],
   pushErrors: [] as string[],
+  pushTokenEnv: [] as string[],
 }));
 
 /**
@@ -101,6 +106,9 @@ vi.mock("@/lib/subprocess", async () => {
           const own = args[0] === "push" && name === "PROJECT_FORGE_PUSH_TOKEN";
           if (!own && typeof value === "string" && value.includes(harness.token)) {
             harness.hits.push(`env:${args[0]}:${name}`);
+          }
+          if (args[0] === "push" && typeof value === "string" && value.includes(harness.token)) {
+            harness.pushTokenEnv.push(name);
           }
         }
       }
@@ -331,6 +339,26 @@ function storeHelperConfig(storeFile: string): string {
   return `[credential]\n\thelper = store --file=${storeFile}\n`;
 }
 
+/**
+ * The credentials a loopback server was offered, decoded from its Basic
+ * `Authorization` headers. Git first offers the user name of the push URL with
+ * an empty password, then asks the helper for the token. Every user name must be
+ * `x-access-token`, every password empty, the token or one of `extraPasswords`,
+ * and the last one offered the token.
+ */
+function expectOnlyOurCredentials(seen: LoopbackServer["seen"], extraPasswords: string[] = []): void {
+  const offered = seen
+    .filter((r) => r.authorization !== undefined)
+    .map((r) => Buffer.from((r.authorization as string).replace(/^Basic /, ""), "base64").toString("utf8"));
+  expect(offered.length).toBeGreaterThan(0);
+  for (const credential of offered) {
+    const colon = credential.indexOf(":");
+    expect(credential.slice(0, colon)).toBe("x-access-token");
+    expect(["", TOKEN, ...extraPasswords]).toContain(credential.slice(colon + 1));
+  }
+  expect(offered[offered.length - 1]).toBe(`x-access-token:${TOKEN}`);
+}
+
 async function exists(file: string): Promise<boolean> {
   return fs.access(file).then(() => true, () => false);
 }
@@ -414,18 +442,16 @@ describe("publishGitEnv", () => {
     expect(await fired()).toContain("outer-pre-commit");
   }, 60_000);
 
-  it("drops the variables that would point git at another repository, work tree or index, and an inherited push token variable", () => {
-    const env = publishGitEnv({
-      ...process.env,
-      GIT_DIR: "/elsewhere/.git",
-      GIT_WORK_TREE: "/elsewhere",
-      GIT_INDEX_FILE: "/elsewhere/index",
-      PROJECT_FORGE_PUSH_TOKEN: "inherited",
-    });
-    expect(env.PROJECT_FORGE_PUSH_TOKEN).toBeUndefined();
-    expect(env.GIT_DIR).toBeUndefined();
-    expect(env.GIT_WORK_TREE).toBeUndefined();
-    expect(env.GIT_INDEX_FILE).toBeUndefined();
+  // Each name is set in the base environment; none may survive into a git call.
+  it.each([
+    { name: "GIT_DIR", why: "points git at another repository" },
+    { name: "GIT_WORK_TREE", why: "points git at another work tree" },
+    { name: "GIT_INDEX_FILE", why: "points git at another index" },
+    { name: "PROJECT_FORGE_PUSH_TOKEN", why: "an inherited value would pose as the push token" },
+    { name: "SHELLOPTS", why: "xtrace would make the credential helper print the token" },
+    { name: "GIT_TRACE_REDACT", why: "=0 would let a trace print the Authorization header" },
+  ])("drops $name from the base env ($why)", ({ name }) => {
+    expect(publishGitEnv({ ...process.env, [name]: "inherited" })[name]).toBeUndefined();
   });
 
   it("keeps the other variables of the base env", () => {
@@ -458,10 +484,10 @@ describe("the publish token never reaches a file under .git", () => {
     };
   }
 
-  /** Redirects the plain clone URL the shared helper pushes to onto `target`. */
+  /** Redirects the URL the shared helper pushes to (the clone URL with the user name) onto `target`. */
   async function redirectPushTo(target: string): Promise<void> {
     const config = path.join(scratch, "gitconfig");
-    await fs.writeFile(config, `[url "${target}"]\n\tinsteadOf = ${CLONE_URL}\n`);
+    await fs.writeFile(config, `[url "${target}"]\n\tinsteadOf = ${PUSH_URL}\n`);
     process.env.GIT_CONFIG_GLOBAL = config;
   }
 
@@ -737,10 +763,8 @@ describe("the publish token never reaches a file under .git", () => {
             expect(harness.pushErrors[0]).toMatch(/Authentication failed/);
             expect(harness.pushErrors[0]).not.toContain(TOKEN);
           }
-          // Whatever the server was offered is exactly the Basic form of the user's token.
-          for (const r of authorized) {
-            expect(r.authorization).toBe(`Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString("base64")}`);
-          }
+          // Whatever the server was offered is the user name with an empty password and the user's token.
+          expectOnlyOurCredentials(server.seen);
         } finally {
           await server.close();
         }
@@ -816,11 +840,12 @@ describe("publishInitialCommit offers the token only to the https origin of the 
     return { root, bare };
   }
 
-  const basic = `Basic ${Buffer.from(`x-access-token:${TOKEN}`).toString("base64")}`;
+  const withUser = (url: string) => url.replace("https://", "https://x-access-token@");
 
   beforeEach(async () => {
     harness.hits = [];
     harness.pushErrors = [];
+    harness.pushTokenEnv = [];
     scratch = await fs.mkdtemp(path.join(os.tmpdir(), "pf-publish-origin-"));
     vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     vi.stubEnv("GIT_CONFIG_GLOBAL", "/dev/null");
@@ -850,10 +875,10 @@ describe("publishInitialCommit offers the token only to the https origin of the 
     expect(head.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
     expect(await exists(store)).toBe(false);
     expect(harness.hits).toEqual([]);
-    expect(server.seen.filter((r) => r.authorization !== undefined).every((r) => r.authorization === basic)).toBe(true);
+    expectOnlyOurCredentials(server.seen);
   }, 60_000);
 
-  it("git config that rewrites the URL to another origin: that server gets no Authorization header and the push fails", async () => {
+  it("git config that rewrites the exact push URL (with the user name) to another origin: that server gets no Authorization header and the push fails", async () => {
     const cert = await makeLoopbackCert(scratch);
     const { root } = await servedRepo();
     const named = await serve({ root, token: TOKEN, tls: cert });
@@ -861,7 +886,7 @@ describe("publishInitialCommit offers the token only to the https origin of the 
     vi.stubEnv("GIT_ALLOW_PROTOCOL", "https");
     vi.stubEnv("GIT_SSL_CAINFO", cert.certPath);
     const config = path.join(scratch, "rewrite-gitconfig");
-    await fs.writeFile(config, `[url "${other.url}/"]\n\tinsteadOf = ${named.url}/\n`);
+    await fs.writeFile(config, `[url "${other.url}/"]\n\tinsteadOf = ${withUser(named.url)}/\n`);
     vi.stubEnv("GIT_CONFIG_GLOBAL", config);
     const dir = await project();
 
@@ -875,16 +900,109 @@ describe("publishInitialCommit offers the token only to the https origin of the 
     expect(harness.hits).toEqual([]);
   }, 60_000);
 
-  it("an http:// clone URL gets no token: the server sees no Authorization header and the push fails", async () => {
-    const { root } = await servedRepo();
-    const server = await serve({ root, token: TOKEN });
-    vi.stubEnv("GIT_ALLOW_PROTOCOL", "http");
+  // The push URL names the user, so a host rule written for the plain origin
+  // prefix does not match it. Each row would send the push elsewhere (another
+  // server, ssh, or the same origin as another user); the push must still reach
+  // the named server with the Basic form of the token and nothing else. ssh is
+  // not an allowed transport here, so a rewrite to it that applied would fail.
+  it.each([
+    { name: "insteadOf to another https server", key: "insteadOf", target: "other" },
+    { name: "pushInsteadOf to another https server", key: "pushInsteadOf", target: "other" },
+    { name: "insteadOf to ssh", key: "insteadOf", target: "git@127.0.0.1:" },
+    { name: "pushInsteadOf to ssh", key: "pushInsteadOf", target: "git@127.0.0.1:" },
+    { name: "insteadOf to the same origin as another user", key: "insteadOf", target: "same-origin-other-user" },
+    { name: "pushInsteadOf to the same origin as another user", key: "pushInsteadOf", target: "same-origin-other-user" },
+  ])("a host rewrite of the plain origin prefix is not applied: $name", async ({ key, target }) => {
+    const cert = await makeLoopbackCert(scratch);
+    const { root, bare } = await servedRepo();
+    const named = await serve({ root, token: TOKEN, tls: cert });
+    const other = await serve({ root, tls: cert });
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "https");
+    vi.stubEnv("GIT_SSL_CAINFO", cert.certPath);
+    const to =
+      target === "other"
+        ? `${other.url}/`
+        : target === "same-origin-other-user"
+          ? `${named.url.replace("https://", "https://intruder:secret@")}/`
+          : target;
+    const config = path.join(scratch, "rewrite-gitconfig");
+    await fs.writeFile(config, `[url "${to}"]\n\t${key} = ${named.url}/\n`);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", config);
     const dir = await project();
 
-    await expect(publish(dir, `${server.url}/bare.git`)).rejects.toThrow();
+    await publish(dir, `${named.url}/bare.git`);
 
-    expect(server.seen.length).toBeGreaterThan(0);
-    expect(server.seen.every((r) => r.authorization === undefined)).toBe(true);
+    const head = await runCommand("git", ["rev-parse", "--verify", "refs/heads/main"], { cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env) });
+    expect(head.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
+    expect(other.seen).toEqual([]);
+    expectOnlyOurCredentials(named.seen);
+  }, 60_000);
+
+  it("a ~/.netrc entry for the clone host: its login is never sent, its password is tried under x-access-token, and once the server refuses it the push runs with the token", async () => {
+    const cert = await makeLoopbackCert(scratch);
+    const { root, bare } = await servedRepo();
+    const server = await serve({ root, token: TOKEN, tls: cert });
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "https");
+    vi.stubEnv("GIT_SSL_CAINFO", cert.certPath);
+    await fs.writeFile(path.join(scratch, ".netrc"), "machine 127.0.0.1 login intruder password secret\n", { mode: 0o600 });
+    const dir = await project();
+
+    await publish(dir, `${server.url}/bare.git`);
+
+    const head = await runCommand("git", ["rev-parse", "--verify", "refs/heads/main"], { cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env) });
+    expect(head.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
+    // Documented limit: libcurl may fill the entry's password in under our user
+    // name and try it first (it does with libcurl 8.7); a server that accepted
+    // it would run the push as that identity. The login `intruder` is never
+    // offered.
+    expectOnlyOurCredentials(server.seen, ["secret"]);
+  }, 60_000);
+
+  it("a clone URL with user information of its own is pushed with the one user name x-access-token and none of its password", async () => {
+    const cert = await makeLoopbackCert(scratch);
+    const { root, bare } = await servedRepo();
+    const server = await serve({ root, token: TOKEN, tls: cert });
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "https");
+    vi.stubEnv("GIT_SSL_CAINFO", cert.certPath);
+    const dir = await project();
+
+    await publish(dir, `${server.url.replace("https://", "https://someone:their-password@")}/bare.git`);
+
+    const head = await runCommand("git", ["rev-parse", "--verify", "refs/heads/main"], { cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env) });
+    expect(head.stdout.trim()).toMatch(/^[0-9a-f]{40}$/);
+    expectOnlyOurCredentials(server.seen);
+  }, 60_000);
+
+  // A clone URL that is not https, or that URL parsing rejects (scp-style), is
+  // passed to git unchanged and the push environment holds no token, so no
+  // other transport, not even an ssh child, can read it. The harness lists the
+  // environment variables that held the token for each push.
+  it.each([
+    {
+      name: "an http:// clone URL: the server sees no Authorization header",
+      transport: "http",
+      cloneUrl: (serverUrl: string) => `${serverUrl}/bare.git`,
+      served: true,
+    },
+    {
+      name: "an scp-style clone URL (not parseable as a URL)",
+      transport: "file",
+      cloneUrl: () => "git@127.0.0.1:bare.git",
+      served: false,
+    },
+  ])("gets no token: $name", async ({ transport, cloneUrl, served }) => {
+    const { root } = await servedRepo();
+    const server = await serve({ root, token: TOKEN });
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", transport);
+    const dir = await project();
+
+    await expect(publish(dir, cloneUrl(server.url))).rejects.toThrow();
+
+    expect(harness.pushTokenEnv).toEqual([]);
+    if (served) {
+      expect(server.seen.length).toBeGreaterThan(0);
+      expect(server.seen.every((r) => r.authorization === undefined)).toBe(true);
+    }
     expect(harness.hits).toEqual([]);
   }, 60_000);
 

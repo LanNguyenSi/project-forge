@@ -326,7 +326,7 @@ describe("POST /api/publish (legacy): git calls", () => {
       }
       expect(Object.values(env).includes(PAT)).toBe(isPush);
       if (isPush) {
-        expect(args).toEqual(["push", "--no-verify", "https://github.com/u/demo.git", "main:main"]);
+        expect(args).toEqual(["push", "--no-verify", "https://x-access-token@github.com/u/demo.git", "main:main"]);
         expect(env.GIT_CONFIG_KEY_2).toBe("credential.helper");
         expect(env.GIT_CONFIG_VALUE_2).toBe("");
         expect(env.GIT_CONFIG_KEY_3).toBe("credential.https://github.com.helper");
