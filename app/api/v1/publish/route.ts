@@ -10,16 +10,14 @@ import {
 } from "@/lib/db";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { excludePlanforgeArtifactsFromPublish, prunePublishedPlanforgeIndex } from "@/lib/planforge-output";
 import type { ErrorResponse } from "@/lib/types";
 import { summarizePublishError } from "@/lib/publish-error";
-import { runCommand } from "@/lib/subprocess";
 import { SESSION_UUID_RE, readForgeMeta, isSessionExpired } from "@/lib/v1-shared";
 import type { ForgeMeta } from "@/lib/v1-shared";
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { DEFAULT_MAX_BODY_BYTES } from "@/lib/limits";
 import { readGithubPat } from "@/lib/github-pat";
-import { publishGitEnv } from "@/lib/publish-git";
+import { publishInitialCommit } from "@/lib/publish-git";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 
@@ -167,7 +165,8 @@ export async function POST(req: NextRequest) {
     // temp-dir paths and remote URLs server-side.
     const summary = summarizePublishError(raw);
 
-    // Cleanup temp dir on failure (PAT may be in .git/config)
+    // Remove the scratch tree on failure (the shared push helper never leaves
+    // the token in it, but a half-published session directory is not kept).
     if (tempDir) await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
 
     // Surface *why* publish failed instead of an opaque "Publish failed":
@@ -218,24 +217,18 @@ async function createAndPushRepo(projectDir: string, repoName: string, githubPat
   await fs.rm(path.join(projectDir, ".forge-meta.json"), { force: true }).catch(() => {});
   await fs.rm(path.join(projectDir, ".forge-published"), { force: true }).catch(() => {});
 
-  // Embed PAT in the remote URL for auth (standard CI pattern).
-  // clone_url is https://github.com/user/repo.git — inject token as username.
-  const authedUrl = repo.clone_url.replace("https://", `https://x-access-token:${githubPat}@`);
-
-  const git = (args: string[], timeoutMs = GIT_COMMAND_TIMEOUT_MS) =>
-    runCommand("git", args, { cwd: projectDir, timeoutMs, env: publishGitEnv() });
-
-  await git(["init", "-b", "main"]);
-  await excludePlanforgeArtifactsFromPublish(projectDir);
-  await prunePublishedPlanforgeIndex(projectDir);
-  await git(["config", "user.email", "forge@project-forge.dev"]);
-  await git(["config", "user.name", "project-forge"]);
-  await git(["add", "-A"]);
-  await git(["commit", "--no-verify", "-m", "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge · Scaffolded with scaffoldkit"]);
-  await git(["remote", "add", "origin", authedUrl]);
-  await git(["push", "--no-verify", "-u", "origin", "main"], GIT_PUSH_TIMEOUT_MS);
-  // Neutralize PAT from .git/config immediately after push
-  await git(["remote", "set-url", "origin", repo.clone_url]);
+  // Commit and push through the one shared publish helper: the token is used
+  // only for the push and never written into the session repository, on a
+  // successful push and on a failed one alike (lib/publish-git.ts).
+  await publishInitialCommit({
+    projectDir,
+    cloneUrl: repo.clone_url,
+    token: githubPat,
+    commitMessage:
+      "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge · Scaffolded with scaffoldkit",
+    commandTimeoutMs: GIT_COMMAND_TIMEOUT_MS,
+    pushTimeoutMs: GIT_PUSH_TIMEOUT_MS,
+  });
 
   return repo.html_url;
 }

@@ -300,7 +300,7 @@ describe("POST /api/publish (legacy): git calls", () => {
       { env?: NodeJS.ProcessEnv },
     ][];
     expect(calls.map(([, args]) => args[0])).toEqual([
-      "init", "config", "config", "add", "commit", "remote", "push", "remote",
+      "init", "config", "config", "add", "commit", "push",
     ]);
     for (const [, args, options] of calls) {
       expect(options.env).toMatchObject({

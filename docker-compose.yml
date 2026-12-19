@@ -106,7 +106,7 @@ services:
     # connections, waits for the requests already running to finish, closes the
     # server and exits, so an in-flight generate or publish survives the
     # deploy. This period is the bound on that wait: it must stay at or above
-    # the documented worst case of the slowest publishing route (~490 s, the
+    # the documented worst case of the slowest publishing route (~470 s, the
     # timeout sum in lib/db.ts); tests/unit/compose-lifecycle.test.ts
     # recomputes that sum from the exported constants and fails when the value
     # drops below it. The AI term of that sum is an end-to-end bound:

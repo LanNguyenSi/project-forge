@@ -1,26 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { prisma, GITHUB_REPO_CREATE_TIMEOUT_MS } from "@/lib/db";
+import { prisma, GITHUB_REPO_CREATE_TIMEOUT_MS, GIT_COMMAND_TIMEOUT_MS, GIT_PUSH_TIMEOUT_MS } from "@/lib/db";
 import { isStaleSession } from "@/lib/session-cutoff";
 import { readGithubPat } from "@/lib/github-pat";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { excludePlanforgeArtifactsFromPublish, prunePublishedPlanforgeIndex } from "@/lib/planforge-output";
 import type { PublishResponse, ErrorResponse } from "../../../lib/types";
 import { summarizePublishError } from "@/lib/publish-error";
-import { runCommand } from "@/lib/subprocess";
 import { SESSION_UUID_RE, readForgeMeta, isSessionExpired } from "@/lib/v1-shared";
 import type { ForgeMeta } from "@/lib/v1-shared";
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { DEFAULT_MAX_BODY_BYTES } from "@/lib/limits";
-import { publishGitEnv } from "@/lib/publish-git";
+import { publishInitialCommit } from "@/lib/publish-git";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
 
 export async function POST(req: NextRequest) {
-  // Hoisted so the catch block can clean up the temp dir on the throw path
-  // (the PAT may be in .git/config until the post-push set-url + rm run).
+  // Hoisted so the catch block can clean up the temp dir on the throw path.
   let tempDir = "";
   try {
     const { sessionId, projectName } = (await readJsonBody(req, DEFAULT_MAX_BODY_BYTES)) as {
@@ -193,7 +190,8 @@ export async function POST(req: NextRequest) {
     const summary = summarizePublishError(raw);
 
     // Always remove the temp dir on failure: on the throw path the cleanup
-    // at the success branch never runs, leaving the PAT in .git/config.
+    // at the success branch never runs, so the scratch tree is removed here.
+    // (The shared push helper never leaves the token in it.)
     if (tempDir) await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {});
 
     return NextResponse.json<ErrorResponse>(
@@ -208,30 +206,21 @@ async function runGitCommands(
   cloneUrl: string,
   token: string,
 ): Promise<void> {
-  const authedUrl = cloneUrl.replace("https://", `https://${token}@`);
-
-  const git = (args: string[], timeoutMs = 10_000) =>
-    runCommand("git", args, {
-      cwd: repoPath,
-      timeoutMs,
-      env: publishGitEnv(),
-    });
-
   // Strip forge bookkeeping so the ownership record never lands in the
   // published repo (matches the v1 createAndPushRepo flow).
   await fs.rm(path.join(repoPath, ".forge-meta.json"), { force: true }).catch(() => {});
   await fs.rm(path.join(repoPath, ".forge-published"), { force: true }).catch(() => {});
 
-  await git(["init", "-b", "main"]);
-  await excludePlanforgeArtifactsFromPublish(repoPath);
-  await prunePublishedPlanforgeIndex(repoPath);
-  await git(["config", "user.email", "forge@project-forge.dev"]);
-  await git(["config", "user.name", "project-forge"]);
-  await git(["add", "-A"]);
-  await git(["commit", "--no-verify", "-m", "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge (https://github.com/LanNguyenSi/agent-planforge) · Scaffolded with scaffoldkit (https://github.com/LanNguyenSi/scaffoldkit)"]);
-  await git(["remote", "add", "origin", authedUrl]);
-  await git(["push", "--no-verify", "-u", "origin", "main"], 30_000);
-  // Neutralize the PAT from .git/config immediately after push so a token
-  // never survives in the temp dir if later cleanup is skipped.
-  await git(["remote", "set-url", "origin", cloneUrl]);
+  // Commit and push through the one shared publish helper: the token is used
+  // only for the push and never written into the session repository, on a
+  // successful push and on a failed one alike (lib/publish-git.ts).
+  await publishInitialCommit({
+    projectDir: repoPath,
+    cloneUrl,
+    token,
+    commitMessage:
+      "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge (https://github.com/LanNguyenSi/agent-planforge) · Scaffolded with scaffoldkit (https://github.com/LanNguyenSi/scaffoldkit)",
+    commandTimeoutMs: GIT_COMMAND_TIMEOUT_MS,
+    pushTimeoutMs: GIT_PUSH_TIMEOUT_MS,
+  });
 }
