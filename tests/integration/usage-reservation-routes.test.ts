@@ -355,7 +355,9 @@ function expectHardenedGit() {
   for (const [, args, options] of calls) {
     expect(options.env).toMatchObject({
       GIT_TERMINAL_PROMPT: "0",
-      GIT_CONFIG_COUNT: "2",
+      // The push adds two pairs (clear every helper, then the helper for the
+      // clone URL's origin); pairs 0 and 1 stay pinned for every call.
+      GIT_CONFIG_COUNT: args[0] === "push" ? "4" : "2",
       GIT_CONFIG_KEY_0: "core.hooksPath",
       GIT_CONFIG_VALUE_0: "/dev/null",
       GIT_CONFIG_KEY_1: "core.fsmonitor",
@@ -466,7 +468,11 @@ describe("publishing with an encrypted githubPat", () => {
       expect(res.status).toBe(200);
       const init = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
       expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${PLAIN}`);
-      expect(pushArgs()).toContain(`${PLAIN}@`);
+      // The decrypted token reaches the push process through its environment,
+      // never through an argument.
+      const pushCall = vi.mocked(runCommand).mock.calls.find((c) => (c[1] as string[])[0] === "push");
+      expect(pushCall?.[2]?.env?.PROJECT_FORGE_PUSH_TOKEN).toBe(PLAIN);
+      expect(pushArgs()).not.toContain(PLAIN);
       expect(pushArgs()).not.toMatch(/v[12]:/);
     });
 

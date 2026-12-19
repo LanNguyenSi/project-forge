@@ -302,17 +302,35 @@ describe("POST /api/publish (legacy): git calls", () => {
     expect(calls.map(([, args]) => args[0])).toEqual([
       "init", "config", "config", "add", "commit", "push",
     ]);
+    const PAT = "ghp_userPatForTests";
     for (const [, args, options] of calls) {
+      const isPush = args[0] === "push";
       expect(options.env).toMatchObject({
         GIT_TERMINAL_PROMPT: "0",
-        GIT_CONFIG_COUNT: "2",
+        // The push adds two pairs (clear every helper, then the helper for the
+        // clone URL's origin); pairs 0 and 1 stay pinned for every call.
+        GIT_CONFIG_COUNT: isPush ? "4" : "2",
         GIT_CONFIG_KEY_0: "core.hooksPath",
         GIT_CONFIG_VALUE_0: "/dev/null",
         GIT_CONFIG_KEY_1: "core.fsmonitor",
         GIT_CONFIG_VALUE_1: "false",
       });
-      if (args[0] === "commit" || args[0] === "push") expect(args).toContain("--no-verify");
-      expect(options.timeoutMs).toBe(args[0] === "push" ? GIT_PUSH_TIMEOUT_MS : GIT_COMMAND_TIMEOUT_MS);
+      if (args[0] === "commit" || isPush) expect(args).toContain("--no-verify");
+      expect(options.timeoutMs).toBe(isPush ? GIT_PUSH_TIMEOUT_MS : GIT_COMMAND_TIMEOUT_MS);
+      // The token is in no argument, in no GIT_CONFIG_* value, and in the
+      // environment of the push only.
+      expect(args.join(" ")).not.toContain(PAT);
+      const env = (options.env ?? {}) as Record<string, string | undefined>;
+      for (const [name, value] of Object.entries(env)) {
+        if (name.startsWith("GIT_CONFIG_")) expect(value).not.toContain(PAT);
+      }
+      expect(Object.values(env).includes(PAT)).toBe(isPush);
+      if (isPush) {
+        expect(args).toEqual(["push", "--no-verify", "https://x-access-token@github.com/u/demo.git", "main:main"]);
+        expect(env.GIT_CONFIG_KEY_2).toBe("credential.helper");
+        expect(env.GIT_CONFIG_VALUE_2).toBe("");
+        expect(env.GIT_CONFIG_KEY_3).toBe("credential.https://github.com.helper");
+      }
     }
   });
 });
