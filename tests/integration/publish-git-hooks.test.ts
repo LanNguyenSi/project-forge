@@ -32,12 +32,19 @@ const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
  * `hits` collects every `.git` file the wrapper found the token in, after any
  * git call; a publish that leaves the token on disk lands here.
  */
-const harness = vi.hoisted(() => ({ token: "ghp_HarnessTokenNeverOnDisk_0123", hits: [] as string[] }));
+const harness = vi.hoisted(() => ({
+  token: "ghp_HarnessTokenNeverOnDisk_0123",
+  hits: [] as string[],
+  pushErrors: [] as string[],
+}));
 
 /**
  * Real git, only observed: `runCommand` runs the real subprocess but after
  * every `git` call scans `<cwd>/.git` for the token, so a leak is recorded even
- * though the route removes the session directory right after the push.
+ * though the route removes the session directory right after the push. A
+ * failed `git push` is recorded in `pushErrors` with git's own message, so a
+ * test can tell a push that reached the local target from one that failed for
+ * another reason.
  */
 vi.mock("@/lib/subprocess", async () => {
   const actual = await vi.importActual<typeof import("@/lib/subprocess")>("@/lib/subprocess");
@@ -80,6 +87,9 @@ vi.mock("@/lib/subprocess", async () => {
     ) => {
       try {
         return await actual.runCommand(cmd, args, options);
+      } catch (error) {
+        if (cmd === "git" && args[0] === "push") harness.pushErrors.push(String((error as Error).message));
+        throw error;
       } finally {
         if (cmd === "git" && options.cwd) {
           for (const hit of scan(options.cwd)) harness.hits.push(hit);
@@ -172,7 +182,11 @@ async function fired(): Promise<string[]> {
   return (await fs.readdir(markers)).sort();
 }
 
-/** The route's sequence; `noVerify` mirrors the flags the routes pass. */
+/**
+ * The shared helper's git sequence with a local bare repository as the push
+ * target: no named remote and no `-u`, the push goes to the target as an
+ * argument. `noVerify` mirrors the flags the routes pass.
+ */
 async function publishSequence(env: NodeJS.ProcessEnv, noVerify: boolean): Promise<void> {
   const git = (args: string[]) => runCommand("git", args, { cwd: work, timeoutMs: TIMEOUT, env });
   const flag = noVerify ? ["--no-verify"] : [];
@@ -181,8 +195,7 @@ async function publishSequence(env: NodeJS.ProcessEnv, noVerify: boolean): Promi
   await git(["config", "user.name", "project-forge"]);
   await git(["add", "-A"]);
   await git(["commit", ...flag, "-m", "feat: initial scaffold"]);
-  await git(["remote", "add", "origin", remote]);
-  await git(["push", ...flag, "-u", "origin", "main"]);
+  await git(["push", ...flag, remote, "main:main"]);
 }
 
 beforeEach(fixture);
@@ -290,7 +303,9 @@ describe("publishGitEnv", () => {
  * or on a failed one. Driven with real git through the one shared push helper
  * and, in the table, through each of the three publish routes. The push URL is
  * redirected to a local bare repository with a `GIT_CONFIG_GLOBAL` `insteadOf`
- * so no network is used; the `@/lib/subprocess` mock above scans `<cwd>/.git`
+ * and git is limited to the `file` transport (`GIT_ALLOW_PROTOCOL`) with the
+ * host's system config ignored, so a push URL that is not rewritten fails
+ * instead of reaching the network; the `@/lib/subprocess` mock above scans `<cwd>/.git`
  * after every git call, so a token left on disk is recorded even though the
  * route removes the session directory right after the push.
  */
@@ -325,11 +340,37 @@ describe("the publish token never reaches a file under .git", () => {
     return dir;
   }
 
+  /**
+   * What planforge leaves next to the scaffold: an index naming the planning
+   * directory and the scaffoldkit export (plus one export that ships), and the
+   * files themselves. The publish must keep the planning artifacts out of the
+   * commit and prune them from the shipped index.
+   */
+  async function writePlanforgeArtifacts(dir: string): Promise<void> {
+    await fs.mkdir(path.join(dir, "planning"), { recursive: true });
+    await fs.mkdir(path.join(dir, "exports"), { recursive: true });
+    await fs.writeFile(path.join(dir, "planning", "plan-output.json"), "{}\n");
+    await fs.writeFile(path.join(dir, "exports", "scaffoldkit-input.json"), "{}\n");
+    await fs.writeFile(path.join(dir, "exports", "devreview.json"), "{}\n");
+    await fs.writeFile(
+      path.join(dir, "planforge-index.json"),
+      JSON.stringify({
+        generatedBy: "agent-planforge",
+        rootFiles: { readme: "README.md" },
+        directories: { planning: "planning", exports: "exports" },
+        planning: { planOutput: "planning/plan-output.json" },
+        exports: { scaffoldkit: "exports/scaffoldkit-input.json", devreview: "exports/devreview.json" },
+        ai: {},
+      }),
+    );
+  }
+
   async function sessionDir(sessionId: string): Promise<string> {
     const dir = path.join(TEMP_ROOT, sessionId);
     await fs.mkdir(dir, { recursive: true });
     createdSessions.push(dir);
     await fs.writeFile(path.join(dir, "file.txt"), "hello\n");
+    await writePlanforgeArtifacts(dir);
     await fs.writeFile(
       path.join(dir, ".forge-meta.json"),
       JSON.stringify({ userId: "user-1", projectName: "demo", createdAt: new Date().toISOString() }),
@@ -348,6 +389,7 @@ describe("the publish token never reaches a file under .git", () => {
   const routes = [
     {
       name: "POST /api/v1/projects",
+      commitMessage: "Initial commit via project-forge",
       run: () => projectsPOST(post("http://t/api/v1/projects", { projectName: "demo", summary: "s" })),
       prepare: async () => {
         vi.mocked(validateApiToken).mockResolvedValue(tokenRecord() as never);
@@ -359,13 +401,18 @@ describe("the publish token never reaches a file under .git", () => {
         vi.mocked(assertScaffoldkitRan).mockReturnValue(undefined);
         vi.mocked(runPlanforgeViaHttp).mockImplementation((async (opts: unknown) => {
           const outdir = (opts as { outdir?: string }).outdir;
-          if (outdir) await fs.writeFile(path.join(outdir, "README.md"), "scaffolded\n");
+          if (outdir) {
+            await fs.writeFile(path.join(outdir, "README.md"), "scaffolded\n");
+            await writePlanforgeArtifacts(outdir);
+          }
           return {};
         }) as never);
       },
     },
     {
       name: "POST /api/v1/publish",
+      commitMessage:
+        "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge · Scaffolded with scaffoldkit",
       run: () => v1PublishPOST(post("http://t/api/v1/publish", { sessionId: SESSION_ID })),
       prepare: async () => {
         vi.mocked(validateApiToken).mockResolvedValue(tokenRecord() as never);
@@ -377,6 +424,8 @@ describe("the publish token never reaches a file under .git", () => {
     },
     {
       name: "POST /api/publish (legacy)",
+      commitMessage:
+        "feat: initial scaffold\n\nGenerated with project-forge\nPlanned with agent-planforge (https://github.com/LanNguyenSi/agent-planforge) · Scaffolded with scaffoldkit (https://github.com/LanNguyenSi/scaffoldkit)",
       run: () => legacyPOST(new NextRequest("http://t/api/publish", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sessionId: SESSION_ID, projectName: "demo" }) })),
       prepare: async () => {
         vi.mocked(getServerSession).mockResolvedValue({ user: { id: "user-1" }, authAt: new Date().toISOString() } as never);
@@ -413,8 +462,32 @@ describe("the publish token never reaches a file under .git", () => {
           timeoutMs: TIMEOUT,
           env: isolated(process.env),
         }).then((r) => r.stdout.trim()).catch(() => "");
-        if (ok) expect(main).toMatch(/^[0-9a-f]{40}$/);
-        else expect(main).toBe("");
+        const inBare = (args: string[]) =>
+          runCommand("git", args, { cwd: bare, timeoutMs: TIMEOUT, env: isolated(process.env) }).then((r) => r.stdout);
+        if (ok) {
+          expect(main).toMatch(/^[0-9a-f]{40}$/);
+          // What was pushed: the scaffold, without the planning artifacts, with
+          // the pruned index, under this route's message and the forge identity.
+          const files = (await inBare(["ls-tree", "-r", "--name-only", "main"])).split("\n").filter(Boolean);
+          expect(files).toContain("planforge-index.json");
+          expect(files).toContain("exports/devreview.json");
+          expect(files.filter((f) => f.startsWith("planning/"))).toEqual([]);
+          expect(files).not.toContain("exports/scaffoldkit-input.json");
+          const index = JSON.parse(await inBare(["show", "main:planforge-index.json"]));
+          expect(index.planning).toEqual({});
+          expect(index.exports).toEqual({ devreview: "exports/devreview.json" });
+          expect(index.directories).toEqual({ exports: "exports" });
+          expect((await inBare(["log", "-1", "--format=%B", "main"])).trimEnd()).toBe(route.commitMessage);
+          expect((await inBare(["log", "-1", "--format=%an <%ae>", "main"])).trim()).toBe(
+            "project-forge <forge@project-forge.dev>",
+          );
+        } else {
+          expect(main).toBe("");
+          // The push reached the local target and failed there, not for another reason.
+          expect(harness.pushErrors).toHaveLength(1);
+          expect(harness.pushErrors[0]).toMatch(/does not appear to be a git repository/);
+          expect(harness.pushErrors[0]).toContain("not-a-repo");
+        }
       }, 60_000);
     }
   }
@@ -434,7 +507,11 @@ describe("the publish token never reaches a file under .git", () => {
 
   beforeEach(async () => {
     harness.hits = [];
+    harness.pushErrors = [];
     scratch = await fs.mkdtemp(path.join(os.tmpdir(), "pf-publish-token-"));
+    // Every git call of the routes: file transport only, no host system config.
+    vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
     vi.stubEnv("PLANFORGE_URL", "http://planforge:8223");
     vi.stubEnv("PLANFORGE_SERVICE_TOKEN", "svc");
     vi.mocked(readGithubPat).mockResolvedValue(TOKEN);

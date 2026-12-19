@@ -41,7 +41,7 @@ vi.mock("@/lib/subprocess", () => ({
   runCommand: vi.fn().mockResolvedValue({ stdout: "", stderr: "" }),
 }));
 
-import { prisma, validateApiToken, reserveUsage, GITHUB_REPO_CREATE_TIMEOUT_MS } from "@/lib/db";
+import { prisma, validateApiToken, reserveUsage, GITHUB_REPO_CREATE_TIMEOUT_MS, GIT_COMMAND_TIMEOUT_MS, GIT_PUSH_TIMEOUT_MS } from "@/lib/db";
 import { getServerSession } from "next-auth";
 import { POST as legacyPublish } from "@/app/api/publish/route";
 import { POST as v1Publish } from "@/app/api/v1/publish/route";
@@ -297,7 +297,7 @@ describe("POST /api/publish (legacy): git calls", () => {
     const calls = vi.mocked(runCommand).mock.calls as unknown as [
       string,
       string[],
-      { env?: NodeJS.ProcessEnv },
+      { env?: NodeJS.ProcessEnv; timeoutMs?: number },
     ][];
     expect(calls.map(([, args]) => args[0])).toEqual([
       "init", "config", "config", "add", "commit", "push",
@@ -312,6 +312,7 @@ describe("POST /api/publish (legacy): git calls", () => {
         GIT_CONFIG_VALUE_1: "false",
       });
       if (args[0] === "commit" || args[0] === "push") expect(args).toContain("--no-verify");
+      expect(options.timeoutMs).toBe(args[0] === "push" ? GIT_PUSH_TIMEOUT_MS : GIT_COMMAND_TIMEOUT_MS);
     }
   });
 });

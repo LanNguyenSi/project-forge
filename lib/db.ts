@@ -33,7 +33,7 @@ export const RESERVATION_TTL_MS = 15 * 60 * 1000;
 //     * (1 + AI_MAX_RETRIES)                                 180000  intake enrichment + post-scaffold review (lib/ai-provider.ts)
 //   GITHUB_REPO_CREATE_TIMEOUT_MS                              30000  api.github.com repo create
 //   GIT_COMMAND_TIMEOUT_MS * GIT_COMMANDS_AT_DEFAULT_TIMEOUT
-//     + GIT_PUSH_TIMEOUT_MS                                  80000  git init..push (5 default + push)
+//     + GIT_PUSH_TIMEOUT_MS                                   80000  git init..push (5 default + push)
 //   total                                                    470000  (~7.8 min)
 // POST /api/v1/publish is the same without the generation step and without
 // either AI call (~110000). Against RESERVATION_TTL_MS (900000) the slowest

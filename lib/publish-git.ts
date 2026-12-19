@@ -13,8 +13,7 @@ import { excludePlanforgeArtifactsFromPublish, prunePublishedPlanforgeIndex } fr
  * environment cannot add a third entry or change ours. `GIT_CONFIG_PARAMETERS`
  * is read after the pairs and would win, so it is dropped, together with the
  * variables that would point git at another repository, work tree or index.
- * The credential is never handed through a `GIT_CONFIG_*` pair either: the
- * count stays at the two pairs below, so the token cannot enter a config file.
+ * The credential is not passed through a `GIT_CONFIG_*` pair.
  *
  * Other config-driven programs (filter and diff drivers selected by a tree's
  * `.gitattributes`, credential helpers, commit signing) only run when host
