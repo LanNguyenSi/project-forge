@@ -33,11 +33,11 @@ export const RESERVATION_TTL_MS = 15 * 60 * 1000;
 //     * (1 + AI_MAX_RETRIES)                                 180000  intake enrichment + post-scaffold review (lib/ai-provider.ts)
 //   GITHUB_REPO_CREATE_TIMEOUT_MS                              30000  api.github.com repo create
 //   GIT_COMMAND_TIMEOUT_MS * GIT_COMMANDS_AT_DEFAULT_TIMEOUT
-//     + GIT_PUSH_TIMEOUT_MS                                  100000  git init..push (7 default + push)
-//   total                                                    490000  (~8.2 min)
+//     + GIT_PUSH_TIMEOUT_MS                                   80000  git init..push (5 default + push)
+//   total                                                    470000  (~7.8 min)
 // POST /api/v1/publish is the same without the generation step and without
-// either AI call (~130000). Against RESERVATION_TTL_MS (900000) the slowest
-// route keeps a margin of 410000 ms (~6.8 min);
+// either AI call (~110000). Against RESERVATION_TTL_MS (900000) the slowest
+// route keeps a margin of 430000 ms (~7.2 min);
 // tests/unit/reservation-window-bounds.test.ts recomputes this sum from the
 // constants themselves and fails if the margin drops below 2 minutes, and the
 // two counts are pinned to the code:
@@ -58,8 +58,8 @@ export const RESERVATION_TTL_MS = 15 * 60 * 1000;
 // call waits up to closeGraceMs (default 2000, lib/subprocess.ts) for the
 // child's stdio streams to end after it exits, and no git call here sets it,
 // so the slowest route pays it once per git call, GIT_COMMANDS_AT_DEFAULT_TIMEOUT
-// plus the push = 8 calls, at most 8 * 2000 = 16000 ms more, which stays well
-// inside the 410000 ms margin above.
+// plus the push = 6 calls, at most 6 * 2000 = 12000 ms more, which stays well
+// inside the 430000 ms margin above.
 
 // End-to-end cap for plan + scaffold + tar + SSE + untar + git push.
 // Server-side scaffoldkit timeout is 5 min; 3 min here leaves headroom.
@@ -80,15 +80,16 @@ export const GIT_PUSH_TIMEOUT_MS = 30_000;
 export const AI_CALLS_ON_SLOWEST_ROUTE = 2;
 
 /**
- * `runCommand("git", ...)` invocations of `createAndPushRepo()` that run at
- * the default `GIT_COMMAND_TIMEOUT_MS`: init, `config` x2, add, commit and
- * the branch / remote steps. The same count in both publishing routes; the
- * push is the separate `GIT_PUSH_TIMEOUT_MS`. Part of the worst-case sum
- * above, so adding a git step to a route has to raise this constant (and
- * grows the sum); tests/integration/usage-reservation-routes.test.ts pins
- * the count each route actually makes.
+ * `runCommand("git", ...)` invocations of the shared publish helper
+ * (`publishInitialCommit()` in lib/publish-git.ts) that run at the default
+ * `GIT_COMMAND_TIMEOUT_MS`: init, the two `config` calls, add and commit. The
+ * same sequence in all three publishing routes; the push is the separate
+ * `GIT_PUSH_TIMEOUT_MS`. Part of the worst-case sum above, so adding a git step
+ * to the publish helper has to raise this constant (and grows the sum);
+ * tests/integration/usage-reservation-routes.test.ts pins the count each v1
+ * route actually makes.
  */
-export const GIT_COMMANDS_AT_DEFAULT_TIMEOUT = 7;
+export const GIT_COMMANDS_AT_DEFAULT_TIMEOUT = 5;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -99,7 +100,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * reserveUsage() deletes such rows (of every user) before the quota check.
  * The age is at least DAY_MS, the quota window, so a row this old is already
  * outside every count and deleting it can never change a quota decision, and
- * it is far above RESERVATION_TTL_MS and the 490000 ms worst case above, so a
+ * it is far above RESERVATION_TTL_MS and the 470000 ms worst case above, so a
  * reservation of a request that may still be running is never touched.
  * tests/unit/reservation-window-bounds.test.ts pins both relations.
  */

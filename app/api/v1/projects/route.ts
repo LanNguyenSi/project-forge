@@ -13,16 +13,14 @@ import {
 import { randomUUID } from "crypto";
 import * as fs from "fs/promises";
 import * as path from "path";
-import { excludePlanforgeArtifactsFromPublish, prunePublishedPlanforgeIndex } from "@/lib/planforge-output";
 import { buildPlanforgeInput } from "@/lib/planforge-orchestrator";
 import { runPlanforgeViaHttp, PlanforgeClientError, assertScaffoldkitRan } from "@/lib/planforge-client";
 import { runPostScaffoldReview } from "@/lib/post-scaffold-review";
-import { runCommand } from "@/lib/subprocess";
 import { internalErrorDetails, UserFacingError } from "@/lib/server-error";
 import { readJsonBody, BodyTooLargeError } from "@/lib/read-json-body";
 import { GENERATE_MAX_BODY_BYTES, MIDDLEWARE_BODY_CLONE_LIMIT_BYTES, generateTextLimitError } from "@/lib/limits";
 import { readGithubPat } from "@/lib/github-pat";
-import { publishGitEnv } from "@/lib/publish-git";
+import { publishInitialCommit } from "@/lib/publish-git";
 import { generateBudgetRefusal } from "@/lib/generate-rate-limit";
 
 const TEMP_ROOT = process.env.FORGE_TEMP_DIR ?? "/tmp/project-forge";
@@ -361,22 +359,18 @@ async function createAndPushRepo(
 
   const repo = await createRes.json();
   const repoUrl = repo.html_url;
-  const pushUrl = repo.clone_url.replace("https://", `https://${githubPat}@`);
 
-  // Initialize git and push
-  const git = (args: string[], timeoutMs = GIT_COMMAND_TIMEOUT_MS) =>
-    runCommand("git", args, { cwd: projectDir, timeoutMs, env: publishGitEnv() });
-
-  await git(["init"]);
-  await excludePlanforgeArtifactsFromPublish(projectDir);
-  await prunePublishedPlanforgeIndex(projectDir);
-  await git(["config", "user.email", "forge@project-forge.dev"]);
-  await git(["config", "user.name", "project-forge"]);
-  await git(["add", "."]);
-  await git(["commit", "--no-verify", "-m", "Initial commit via project-forge"]);
-  await git(["branch", "-M", "main"]);
-  await git(["remote", "add", "origin", pushUrl]);
-  await git(["push", "--no-verify", "-u", "origin", "main"], GIT_PUSH_TIMEOUT_MS);
+  // Commit and push through the one shared publish helper: the token is used
+  // only for the push and never written into the session repository, on a
+  // successful push and on a failed one alike (lib/publish-git.ts).
+  await publishInitialCommit({
+    projectDir,
+    cloneUrl: repo.clone_url,
+    token: githubPat,
+    commitMessage: "Initial commit via project-forge",
+    commandTimeoutMs: GIT_COMMAND_TIMEOUT_MS,
+    pushTimeoutMs: GIT_PUSH_TIMEOUT_MS,
+  });
 
   return repoUrl;
 }

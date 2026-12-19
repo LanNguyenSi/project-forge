@@ -336,7 +336,7 @@ requests that are already running to finish, closes the server and exits (read
 from `next/dist/server/lib/start-server.js` of that version). So a generate or
 publish that was in flight when the deploy started keeps working through it, up
 to the `stop_grace_period` of the `app` service (`10m`): the slowest documented
-route (`POST /api/v1/projects`) is bounded at about 490 s by the request
+route (`POST /api/v1/projects`) is bounded at about 470 s by the request
 timeouts in `lib/db.ts`, and `tests/unit/compose-lifecycle.test.ts` recomputes
 that sum from the exported constants and fails when the period drops below it.
 The two AI calls inside that sum are bounded end to end: `lib/ai-provider.ts`
